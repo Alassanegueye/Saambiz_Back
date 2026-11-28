@@ -209,10 +209,24 @@ const _base = {
   skip: _sauterEnDev,
 };
 
-/** Adresse email ou téléphone visé par la requête, normalisé. */
+/**
+ * Adresse email ou téléphone visé par la requête, normalisé.
+ *
+ * Le CORPS d'abord, puis l'URL. Cette fonction ne lisait que `req.body`,
+ * alors que `GET /auth/verify-email` — le lien cliqué depuis l'e-mail —
+ * porte son adresse et son code en paramètres. Toutes les tentatives faites
+ * par cette route tombaient donc dans le seau « pas d'adresse », celui de
+ * l'IP : exactement ce que la clé par adresse visée existe pour éviter,
+ * puisqu'un attaquant fait tourner ses adresses IP.
+ */
 function _identifiantVise(req) {
   const b = req.body || {};
-  return String(b.email || b.identifiant || b.telephone || '').toLowerCase().trim();
+  const q = req.query || {};
+  return String(
+    b.email || b.identifiant || b.telephone
+    || q.email || q.identifiant || q.telephone
+    || ''
+  ).toLowerCase().trim();
 }
 
 const rateLimitConfig = {

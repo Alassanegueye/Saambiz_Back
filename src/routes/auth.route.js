@@ -260,7 +260,14 @@ router.post('/refresh', authController.refresh);
 
 // Vérification email — GET depuis le lien reçu par email,
 // POST { email, code } depuis l'application mobile.
-router.get('/verify-email', authController.verifierEmail);
+//
+// Le GET porte le MÊME limiteur que le POST. Il n'en avait aucun : on
+// pouvait y essayer des codes à six chiffres sans autre borne que la limite
+// globale par IP, alors que son jumeau POST s'arrête à dix codes faux par
+// quart d'heure et par adresse visée. La clé de comptage lit désormais aussi
+// les paramètres d'URL (voir `_identifiantVise`), sans quoi le limiteur
+// aurait été posé mais aveugle.
+router.get('/verify-email', limiteSaisieCode, authController.verifierEmail);
 
 /**
  * @swagger
