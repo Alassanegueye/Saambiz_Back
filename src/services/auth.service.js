@@ -460,12 +460,28 @@ class AuthService {
    * plus ancien.
    */
   static async ouvrirSession(utilisateur, contexte = {}) {
+    // Le refresh est émis AVANT le jeton d'accès, parce que ce dernier porte
+    // l'identifiant de la ligne de session (`sid`). Sans ce lien, une requête
+    // authentifiée ne sait pas de quelle session elle vient : impossible de
+    // fermer « toutes les autres » quand quelqu'un change son mot de passe.
+    //
+    // Le refresh est enregistré hashé : il devient révocable, plafonné
+    // par compte, et purgeable. Voir RefreshTokenService.
+    const RefreshTokenService = require('./refreshToken.service');
+    const { token: refreshToken, ligne } = await RefreshTokenService.emettre(
+      utilisateur.id,
+      { ...contexte, avecLigne: true },
+    );
+
     const token = jwt.sign({
       id: utilisateur.id,
       nom: utilisateur.nom,
       prenom: utilisateur.prenom,
       email: utilisateur.email,
       role: utilisateur.role,
+      // Opaque pour l'application mobile, qui ne lit jamais le contenu du
+      // jeton — elle le stocke et le renvoie tel quel.
+      sid: ligne?.id,
     }, jwtConfig.secret, { expiresIn: jwtConfig.expiresIn });
 
     // Dates de connexion : la première n'est écrite qu'une fois. Une panne
@@ -495,11 +511,6 @@ class AuthService {
         details: { appareil: (contexte.userAgent || '').slice(0, 160) || undefined },
       }).catch(echecIgnore('journal des connexions'));
     }
-
-    // Le refresh est enregistré hashé : il devient révocable, plafonné
-    // par compte, et purgeable. Voir RefreshTokenService.
-    const RefreshTokenService = require('./refreshToken.service');
-    const refreshToken = await RefreshTokenService.emettre(utilisateur.id, contexte);
 
     // Récupérer les menus accessibles selon les permissions RBAC
     const { Permission, Menu } = require('../models');
@@ -565,11 +576,18 @@ class AuthService {
    * naturelle, le refresh est révoqué en base. Sans le second, la session
    * pouvait se reconstituer aussitôt.
    */
-  static async logout(token, expiresAt, refreshToken = null, utilisateurId = null) {
+  static async logout(token, expiresAt, refreshToken = null, utilisateurId = null, sessionId = null) {
     await TokenBlacklist.create({ token, expiresAt });
+    const RefreshTokenService = require('./refreshToken.service');
     if (refreshToken) {
-      const RefreshTokenService = require('./refreshToken.service');
       await RefreshTokenService.revoquer(refreshToken);
+    } else if (sessionId) {
+      // Un client qui se déconnecte sans envoyer son refresh ne mettait que
+      // son jeton d'accès en liste noire : le refresh restait valable et la
+      // session se rouvrait aussitôt. Le `sid` du jeton d'accès désigne la
+      // ligne à fermer — la protection ne dépend plus de la politesse du
+      // client.
+      await RefreshTokenService.revoquerParId(utilisateurId, sessionId);
     }
     // La liste noire ferme la porte aux prochaines requêtes, mais un socket
     // déjà ouvert continuerait de recevoir messages et notifications.
@@ -581,7 +599,7 @@ class AuthService {
   // ==============================
   // CHANGER MOT DE PASSE
   // ==============================
-  static async changerMotDePasse(userId, ancienMotDePasse, nouveauMotDePasse, confirmation) {
+  static async changerMotDePasse(userId, ancienMotDePasse, nouveauMotDePasse, confirmation, contexte = {}) {
     if (nouveauMotDePasse !== confirmation) {
       throw Object.assign(
         new Error('Le nouveau mot de passe et la confirmation ne correspondent pas.'),
@@ -605,8 +623,18 @@ class AuthService {
 
     // On change son mot de passe précisément quand on soupçonne une fuite :
     // laisser vivre les sessions ouvertes ailleurs viderait le geste de son sens.
+    //
+    // Les AUTRES sessions, ce que le message promet déjà. Quand le jeton
+    // d'accès porte son `sid`, la session qui appelle reste ouverte : celui
+    // qui vient de prouver son ancien mot de passe n'a pas à se reconnecter.
+    // Sans `sid` (jeton émis avant la mise en place du claim), on retombe sur
+    // l'ancien comportement — tout révoquer — pour ne rien laisser passer.
     const RefreshTokenService = require('./refreshToken.service');
-    await RefreshTokenService.revoquerTout(userId);
+    if (contexte.sessionId) {
+      await RefreshTokenService.revoquerAutres(userId, contexte.sessionId);
+    } else {
+      await RefreshTokenService.revoquerTout(userId);
+    }
     const { couperSocketsUtilisateur } = require('./socket.service');
     couperSocketsUtilisateur(userId);
 
@@ -650,6 +678,8 @@ class AuthService {
       prenom: utilisateur.prenom,
       email: utilisateur.email,
       role: utilisateur.role,
+      // La session continue dans la ligne qui vient d'être émise.
+      sid: rotation.ligne?.id,
     }, jwtConfig.secret, { expiresIn: jwtConfig.expiresIn });
 
     return { success: true, token: newToken, refreshToken: rotation.token };

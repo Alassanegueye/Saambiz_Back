@@ -14,7 +14,9 @@ exports.changerMotDePasse = asyncHandler(async (req, res) => {
     req.user.id,
     ancienMotDePasse,
     nouveauMotDePasse,
-    confirmation
+    confirmation,
+    // La session qui appelle reste ouverte ; les autres sont fermées.
+    { sessionId: req.sessionId },
   );
   res.json(result);
 });

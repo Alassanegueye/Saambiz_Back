@@ -21,7 +21,13 @@ exports.updateProfile = asyncHandler(async (req, res) => {
 
 exports.changePassword = asyncHandler(async (req, res) => {
   const { ancienMotDePasse, nouveauMotDePasse } = req.body;
-  const result = await AccountService.changePassword(req.user.id, ancienMotDePasse, nouveauMotDePasse);
+  const result = await AccountService.changePassword(
+    req.user.id,
+    ancienMotDePasse,
+    nouveauMotDePasse,
+    // La session qui appelle reste ouverte ; les autres sont fermées.
+    { sessionId: req.sessionId },
+  );
   if (!result.success) throw new BadRequestError(result.message);
   return res.status(200).json(result);
 });

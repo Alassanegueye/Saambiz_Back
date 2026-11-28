@@ -118,7 +118,14 @@ exports.logout = asyncHandler(async (req, res) => {
   const token = req.headers.authorization.split(' ')[1];
   const decoded = jwt.decode(token);
   const expiresAt = decoded?.exp ? new Date(decoded.exp * 1000) : new Date(Date.now() + 3600000);
-  const result = await AuthService.logout(token, expiresAt, req.body?.refreshToken, req.user?.id);
+  const result = await AuthService.logout(
+    token,
+    expiresAt,
+    req.body?.refreshToken,
+    req.user?.id,
+    // Désigne la session à fermer quand le client n'envoie pas son refresh.
+    req.sessionId,
+  );
   return res.status(200).json(result);
 });
 

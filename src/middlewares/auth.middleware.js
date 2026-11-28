@@ -43,6 +43,15 @@ const authMiddleware = asyncHandler(async (req, res, next) => {
   // Ajouter l'utilisateur à la requête pour les prochains middlewares / contrôleurs
   req.user = utilisateur;
 
+  // DE QUELLE SESSION vient cette requête. Le claim `sid` désigne la ligne de
+  // rafraîchissement émise avec ce jeton d'accès. Sans lui, « fermer toutes
+  // les autres sessions » est impossible : on ne sait pas laquelle épargner.
+  //
+  // Absent sur les jetons émis avant la mise en place du claim. Les chemins
+  // qui s'en servent le traitent comme « session inconnue » et ne révoquent
+  // rien plutôt que de déconnecter l'application déjà publiée.
+  req.sessionId = decoded.sid || null;
+
   next();
 });
 

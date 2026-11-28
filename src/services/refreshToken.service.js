@@ -299,6 +299,40 @@ class RefreshTokenService {
     return nb > 0;
   }
 
+  /** Révoque une session désignée par sa ligne — déconnexion sans refresh. */
+  static async revoquerParId(utilisateurId, sessionId) {
+    if (!sessionId) return 0;
+    const [nb] = await RefreshToken.update(
+      { revokedAt: new Date() },
+      { where: { id: sessionId, utilisateurId, revokedAt: null } },
+    );
+    return nb;
+  }
+
+  /**
+   * Révoque toutes les sessions d'un compte SAUF celle qui appelle.
+   *
+   * C'est ce qu'il faut pour un changement de mot de passe depuis
+   * l'application : on reprend la main sur les sessions ouvertes ailleurs
+   * sans éjecter la personne de l'écran où elle se trouve. `sessionId` vient
+   * du claim `sid` du jeton d'accès.
+   *
+   * Sans `sessionId` — jeton émis avant la mise en place du claim — on ne
+   * révoque RIEN : déconnecter l'application déjà publiée serait un
+   * changement de parcours. Un jeton d'accès vivant une heure, le cas
+   * disparaît de lui-même une heure après le déploiement.
+   */
+  static async revoquerAutres(utilisateurId, sessionId) {
+    if (!sessionId) return 0;
+    const { Op } = require('sequelize');
+    const [nb] = await RefreshToken.update(
+      { revokedAt: new Date() },
+      { where: { utilisateurId, revokedAt: null, id: { [Op.ne]: sessionId } } },
+    );
+    if (nb) logger.info('autres_sessions_revoquees', { utilisateurId, nb });
+    return nb;
+  }
+
   /** Révoque toutes les sessions d'un compte — changement de mot de passe, suspension. */
   static async revoquerTout(utilisateurId) {
     const [nb] = await RefreshToken.update(

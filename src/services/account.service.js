@@ -104,7 +104,24 @@ class AccountService {
     }
   }
 
-  static async changePassword(userId, ancienMdp, nouveauMdp) {
+  /**
+   * Changement de mot de passe depuis l'application.
+   *
+   * Ce chemin ne fermait AUCUNE session. C'est pourtant le geste qu'on fait
+   * précisément quand on soupçonne un vol : le jeton de rafraîchissement de
+   * celui qui détenait la session restait en base, et il vit dix ans. Les
+   * deux autres chemins — `auth.service.changerMotDePasse` (tableau de bord)
+   * et `resetPassword` (mot de passe oublié) — révoquaient déjà. Seul
+   * celui-ci, le plus utilisé, était muet.
+   *
+   * On ferme les AUTRES sessions, pas celle qui appelle : l'application
+   * publiée en 1.0.0+12 serait sinon partie à l'écran de connexion dans
+   * l'heure, et le parcours doit rester identique. `sessionId` vient du claim
+   * `sid` du jeton d'accès (voir `auth.middleware`).
+   *
+   * @param {{ sessionId?: string }} contexte
+   */
+  static async changePassword(userId, ancienMdp, nouveauMdp, contexte = {}) {
     const utilisateur = await Utilisateur.findByPk(userId);
     if (!utilisateur) throw new NotFoundError('Utilisateur introuvable');
 
@@ -114,7 +131,24 @@ class AccountService {
     const hash = await bcrypt.hash(nouveauMdp, bcryptConfig.saltRounds);
     await utilisateur.update({ mot_de_passe: hash });
 
-    return { success: true, message: 'Mot de passe modifié avec succès' };
+    const RefreshTokenService = require('./refreshToken.service');
+    if (!contexte.sessionId) {
+      // Jeton émis avant la mise en place du claim : on ne sait pas quelle
+      // session épargner. Tout révoquer déconnecterait l'application, donc on
+      // ne révoque rien et on le note. Un jeton d'accès vit une heure : le cas
+      // disparaît de lui-même une heure après le déploiement.
+      logger.warn('changement_mdp_sans_session', { utilisateurId: userId });
+      return { success: true, message: 'Mot de passe modifié avec succès' };
+    }
+
+    const fermees = await RefreshTokenService.revoquerAutres(userId, contexte.sessionId);
+
+    return {
+      success: true,
+      message: fermees
+        ? 'Mot de passe modifié avec succès. Vos autres sessions ont été fermées.'
+        : 'Mot de passe modifié avec succès. Aucune autre session n\'était ouverte.',
+    };
   }
 
   static async forgotPassword(email) {
