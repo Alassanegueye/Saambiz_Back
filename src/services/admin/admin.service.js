@@ -259,11 +259,34 @@ class AdminService {
     }));
   }
 
+  /**
+   * Ferme les sessions ouvertes d'un compte qu'on vient de suspendre.
+   *
+   * Deux gestes, pour deux portes : la ligne de rafraîchissement en base
+   * (sans quoi le compte se prolonge tout seul) et le socket déjà établi
+   * (sans quoi il continue de recevoir messages et notifications, la
+   * poignée de main ayant déjà eu lieu).
+   *
+   * Un échec ne remet jamais la suspension en cause : elle est déjà écrite.
+   */
+  static async _fermerLesSessions(utilisateurId) {
+    const RefreshTokenService = require('../refreshToken.service');
+    await RefreshTokenService.revoquerTout(utilisateurId)
+      .catch(echecIgnore('révocation des sessions à la suspension'));
+    require('../socket.service').couperSocketsUtilisateur(utilisateurId);
+  }
+
   // 8. Suspendre un vendeur
   static async suspendreVendeur(vendeurId) {
     const vendeur = await Utilisateur.findOne({ where: { id: vendeurId, role: 'Vendeur' } });
     if (!vendeur) throw new NotFoundError('Vendeur introuvable');
     await vendeur.update({ statut: 'inactif' });
+    // La suspension doit mordre TOUT DE SUITE. Sans ces deux lignes, le
+    // compte gardait un jeton de rafraîchissement vivant en base et un socket
+    // ouvert : il continuait de recevoir messages et notifications, et son
+    // jeton d'accès (une heure) marchait encore. `/auth/refresh` refuse bien
+    // et révoque, mais seulement quand le compte revient.
+    await AdminService._fermerLesSessions(vendeurId);
     // Il ne pourra plus se connecter : s'il l'apprend en butant sur un refus
     // de connexion, il n'a aucun moyen de savoir pourquoi.
     AdminService._prevenir(
@@ -292,6 +315,7 @@ class AdminService {
     const acheteur = await Utilisateur.findOne({ where: { id: acheteurId, role: 'Acheteur' } });
     if (!acheteur) throw new NotFoundError('Acheteur introuvable');
     await acheteur.update({ statut: 'inactif' });
+    await AdminService._fermerLesSessions(acheteurId);
     AdminService._prevenir(
       acheteurId,
       'Compte suspendu',

@@ -1,9 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const authMiddleware = require('../middlewares/auth.middleware');
+const checkActiveUser = require('../middlewares/checkActiveUser.middleware');
 const { saveDeviceToken, removeDeviceToken } = require('../services/push.service');
 
 router.use(authMiddleware);
+// Un compte suspendu ou supprimé n'enregistre plus d'appareil : sinon il
+// continuait de recevoir les notifications poussées avec un jeton d'accès
+// obtenu avant sa fermeture.
+router.use(checkActiveUser);
 
 // Enregistrer ou mettre à jour un device token FCM
 router.post('/register', async (req, res) => {

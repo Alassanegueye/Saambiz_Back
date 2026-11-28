@@ -41,6 +41,15 @@ jest.mock('../../src/config/db', () => ({
   fn: jest.fn(), col: jest.fn(), literal: jest.fn(), query: jest.fn(),
 }));
 jest.mock('../../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+// Suspendre un compte ferme aussi ses sessions (A-05). Ces deux services
+// sont tirés à l'appel, et `socket.service` importe `utilisateur.model` en
+// direct — donc à côté du mock de `src/models` posé plus haut.
+jest.mock('../../src/services/refreshToken.service', () => ({
+  revoquerTout: jest.fn(async () => 0),
+}));
+jest.mock('../../src/services/socket.service', () => ({
+  couperSocketsUtilisateur: jest.fn(),
+}));
 
 const AdminService = require('../../src/services/admin/admin.service');
 

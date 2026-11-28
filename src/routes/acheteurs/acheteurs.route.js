@@ -4,6 +4,7 @@ const AcheteurController = require('../../controllers/acheteurs/acheteurs.contro
 const AccueilController = require('../../controllers/acheteurs/accueil.controller');
 const authMiddleware = require('../../middlewares/auth.middleware');
 const authOptionnel = require('../../middlewares/authOptionnel.middleware');
+const checkActiveUser = require('../../middlewares/checkActiveUser.middleware');
 
 // -------------------- ACCUEIL PERSONNALISÉ (INVITÉS ET CLIENTS) --------------
 // Déclaré AVANT le authMiddleware global : l'application doit pouvoir
@@ -16,6 +17,13 @@ router.get('/accueil-section/:cle', authOptionnel, AccueilController.accueilSect
 
 // Toutes les routes suivantes exigent une session.
 router.use(authMiddleware);
+// Et un compte ouvert. Onze autres routeurs posaient déjà ce contrôle ;
+// celui-ci ne le faisait pas, donc un compte suspendu ou supprimé par son
+// titulaire continuait de parcourir l'accueil personnalisé, ses
+// conversations et son tableau de bord avec un jeton d'accès obtenu avant
+// sa fermeture. Les deux routes `authOptionnel` ci-dessus sont déclarées
+// AVANT, et restent ouvertes aux visiteurs sans compte.
+router.use(checkActiveUser);
 
 // -------------------- PRÉFÉRENCES D'ACCUEIL --------------------
 router.get('/preferences', AccueilController.getPreferences);
