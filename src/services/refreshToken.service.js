@@ -24,7 +24,9 @@ class RefreshTokenService {
 
   /**
    * Émet un refresh, l'enregistre hashé, et applique le plafond de sessions.
-   * @param {object} contexte - `userAgent` et `ip` pour l'écran des appareils.
+   * @param {object} contexte - `userAgent` et `ip` pour l'écran des appareils,
+   *   `famille` pour rester dans la chaîne d'une session existante (une
+   *   rotation) au lieu d'en ouvrir une nouvelle (une connexion).
    */
   static async emettre(utilisateurId, contexte = {}) {
     // `jti` aléatoire : sans lui, deux jetons émis pour le même utilisateur
@@ -42,10 +44,19 @@ class RefreshTokenService {
       Date.now() + refreshTokenConfig.dureeJours * 24 * 60 * 60 * 1000
     );
 
+    // L'identifiant est tiré ici, et non laissé au défaut du modèle : une
+    // connexion ouvre une famille dont elle est la racine, et il faut
+    // connaître l'identifiant AVANT l'insertion pour l'y écrire.
+    const id = crypto.randomUUID();
+
     const ligne = await RefreshToken.create({
+      id,
       utilisateurId,
       tokenHash: this._hash(token),
       expiresAt,
+      // Une rotation hérite de la famille de son prédécesseur ; une connexion
+      // en ouvre une neuve.
+      famille: contexte.famille || id,
       userAgent: (contexte.userAgent || '').slice(0, 255) || null,
       adresseIp: contexte.ip || null,
     });
@@ -124,6 +135,7 @@ class RefreshTokenService {
    */
   static async faireTourner(ancienToken, contexte = {}) {
     let controle = await this.verifier(ancienToken);
+    let parGrace = false;
 
     // Délai de grâce : le jeton vient d'être remplacé par une rotation, mais
     // le téléphone n'a jamais reçu le remplaçant (réseau coupé, application
@@ -136,41 +148,87 @@ class RefreshTokenService {
       // le délai de grâce existe pour un remplaçant perdu en chemin, pas
       // pour rouvrir ce que le temps a fermé.
       if (controle.inactivite) return controle;
+
       const grace = await this._dansLeDelaiDeGrace(ancienToken);
-      if (!grace) return controle;
-      if (grace.remplacePar) {
-        await RefreshToken.update(
-          { revokedAt: new Date() },
-          { where: { id: grace.remplacePar, revokedAt: null } }
-        );
+      if (!grace) {
+        // RÉUTILISATION. Un jeton déjà consommé qui revient veut dire qu'une
+        // COPIE circule : le refuser ne suffit pas, celui qui détient la
+        // copie garde sa propre session. Toute la chaîne tombe.
+        const rejeu = await this._rejeuDetecte(ancienToken);
+        if (rejeu) {
+          const revoquees = await this.revoquerFamille(rejeu);
+          logger.warn('refresh_rejeu_detecte', {
+            utilisateurId: rejeu.utilisateurId,
+            famille: rejeu.famille || rejeu.id,
+            revoquees,
+            userAgent: (contexte.userAgent || '').slice(0, 160) || null,
+            ip: contexte.ip || null,
+          });
+          return {
+            valide: false,
+            rejeu: true,
+            motif: 'Cette session a été fermée : son jeton avait déjà été utilisé. Reconnectez-vous.',
+          };
+        }
+        return controle;
       }
+
+      parGrace = true;
+      // Le successeur encore vivant est évincé, ET il désigne son
+      // remplaçant. Ce marquage est ce qui permettra, quand son porteur
+      // légitime le présentera à son tour, de reconnaître un rejeu plutôt
+      // qu'une déconnexion — voir `_rejeuDetecte`.
       controle = { valide: true, utilisateurId: grace.utilisateurId, enregistrement: grace };
       logger.info('refresh_delai_de_grace', { utilisateurId: grace.utilisateurId });
     }
 
+    const famille = controle.enregistrement.famille || controle.enregistrement.id;
+
     const { token: nouveau, ligne } = await this.emettre(
       controle.utilisateurId,
-      { ...contexte, avecLigne: true },
+      { ...contexte, famille, avecLigne: true },
     );
-    await controle.enregistrement.update({
-      revokedAt: controle.enregistrement.revokedAt || new Date(),
-      rotatedAt: new Date(),
-      // La ligne du remplaçant sert au délai de grâce ; sans elle, la
-      // rotation reste valable, seul ce filet manque.
-      remplacePar: ligne?.id ?? null,
-    });
 
-    return { valide: true, utilisateurId: controle.utilisateurId, token: nouveau };
+    if (parGrace) {
+      // Les frères encore vivants de la famille sont évincés par le jeton
+      // qu'on vient d'émettre : une famille n'a qu'un jeton utilisable à la
+      // fois. `remplacePar` dit par QUI, et c'est la signature qui distingue
+      // « évincé » de « déconnecté ».
+      await RefreshToken.update(
+        { revokedAt: new Date(), remplacePar: ligne?.id ?? null },
+        { where: { famille, revokedAt: null } },
+      );
+      // Et surtout : on ne repousse PAS `rotatedAt`. Sinon un rejeu toutes
+      // les neuf minutes rouvrirait une fenêtre de dix minutes de plus,
+      // indéfiniment, et la détection ne se déclencherait jamais. La fenêtre
+      // part de la PREMIÈRE rotation.
+      await controle.enregistrement.update({ remplacePar: ligne?.id ?? null });
+    } else {
+      await controle.enregistrement.update({
+        revokedAt: controle.enregistrement.revokedAt || new Date(),
+        rotatedAt: new Date(),
+        // La ligne du remplaçant sert au délai de grâce ; sans elle, la
+        // rotation reste valable, seul ce filet manque.
+        remplacePar: ligne?.id ?? null,
+      });
+    }
+
+    return { valide: true, utilisateurId: controle.utilisateurId, token: nouveau, ligne };
   }
 
-  /** Jeton remplacé par une rotation il y a moins de DELAI_GRACE_MS. */
-  static async _dansLeDelaiDeGrace(token) {
+  /** La ligne d'un jeton, si sa signature tient. */
+  static async _ligneDuJeton(token) {
     try {
       jwt.verify(token, jwtConfig.refreshSecret, jwtConfig.optionsVerification);
     } catch {
       return null;
     }
-    const ligne = await RefreshToken.findOne({ where: { tokenHash: this._hash(token) } });
+    return RefreshToken.findOne({ where: { tokenHash: this._hash(token) } });
+  }
+
+  /** Jeton remplacé par une rotation il y a moins de DELAI_GRACE_MS. */
+  static async _dansLeDelaiDeGrace(token) {
+    const ligne = await this._ligneDuJeton(token);
     if (!ligne || !ligne.rotatedAt) return null;
     if (Date.now() - new Date(ligne.rotatedAt).getTime() > DELAI_GRACE_MS) return null;
     if (ligne.expiresAt < new Date()) return null;
@@ -180,6 +238,56 @@ class RefreshTokenService {
       if (suivant && suivant.revokedAt && !suivant.rotatedAt) return null;
     }
     return ligne;
+  }
+
+  /**
+   * Le jeton présenté est-il le rejeu d'un jeton déjà consommé ?
+   *
+   * Deux signatures, et deux seulement :
+   *
+   *   - ROTATION HORS FENÊTRE (`rotatedAt` renseigné) : ce jeton a servi, son
+   *     remplaçant est parti depuis plus de dix minutes. Un appareil qui
+   *     avait perdu la réponse serait revenu tout de suite ; celui qui
+   *     revient maintenant détient une copie.
+   *
+   *   - ÉVINCÉ PAR LA GRÂCE (`revokedAt` renseigné, `rotatedAt` nul, mais
+   *     `remplacePar` renseigné) : c'est le propriétaire légitime qui revient
+   *     avec le jeton qu'on lui a pris sous les pieds pendant qu'un autre
+   *     rejouait son prédécesseur. C'est le moment où la session du voleur
+   *     doit tomber.
+   *
+   * Une déconnexion révoque sans jamais désigner de successeur, et le
+   * plafond de sessions non plus : `remplacePar` nul reste un refus banal.
+   * Il le faut — sinon se déconnecter sur un appareil fermerait les autres.
+   */
+  static async _rejeuDetecte(token) {
+    const ligne = await this._ligneDuJeton(token);
+    if (!ligne) return null;
+
+    if (ligne.rotatedAt) {
+      const age = Date.now() - new Date(ligne.rotatedAt).getTime();
+      return age > DELAI_GRACE_MS ? ligne : null;
+    }
+    if (ligne.revokedAt && ligne.remplacePar) return ligne;
+    return null;
+  }
+
+  /**
+   * Révoque la famille d'un jeton : la chaîne de rotations issue d'une même
+   * connexion, et rien d'autre.
+   *
+   * Pas `revoquerTout` : le téléphone de la personne et sa session sur le
+   * tableau de bord sont deux familles distinctes, et un rejeu sur l'une n'a
+   * aucune raison de fermer l'autre.
+   */
+  static async revoquerFamille(ligne) {
+    const famille = ligne.famille || ligne.id;
+    const [nb] = await RefreshToken.update(
+      { revokedAt: new Date() },
+      { where: { famille, revokedAt: null } },
+    );
+    if (nb) logger.info('famille_revoquee', { famille, nb });
+    return nb;
   }
 
   /** Révoque un jeton précis — appelé à la déconnexion. */

@@ -53,6 +53,23 @@ const RefreshToken = sequelize.define('RefreshToken', {
     allowNull: true,
     field: 'remplace_par',
   },
+  // FAMILLE : la chaîne de rotations issue d'une même connexion. Une
+  // connexion ouvre une famille (la ligne est sa propre racine), chaque
+  // rotation reste dedans.
+  //
+  // Elle existe pour la détection de rejeu. Un jeton déjà consommé qui
+  // revient veut dire qu'une copie circule : le refuser ne suffit pas, le
+  // voleur garde sa propre session. Il faut révoquer la chaîne — et
+  // seulement elle. Sans cette colonne, le seul geste disponible était de
+  // révoquer TOUTES les sessions du compte, donc de déconnecter aussi le
+  // téléphone et le tableau de bord qui n'ont rien à voir.
+  //
+  // Nullable : les lignes créées avant la migration n'en ont pas. Le service
+  // retombe alors sur leur propre identifiant.
+  famille: {
+    type: DataTypes.UUID,
+    allowNull: true,
+  },
   // Contexte de création, utile pour présenter « vos appareils connectés ».
   userAgent: {
     type: DataTypes.STRING(255),
@@ -73,6 +90,7 @@ const RefreshToken = sequelize.define('RefreshToken', {
     { fields: ['token_hash'] },      // recherche à chaque rafraîchissement
     { fields: ['utilisateur_id'] },  // plafond de sessions et révocation en masse
     { fields: ['expires_at'] },      // purge par le cron
+    { fields: ['famille'] },         // révocation d'une famille sur rejeu détecté
   ],
 });
 
