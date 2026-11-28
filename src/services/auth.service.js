@@ -346,18 +346,37 @@ class AuthService {
         return { success: false, error: 'Identifiant ou mot de passe incorrect' };
       }
 
+      // LE MOT DE PASSE D'ABORD — M-01.
+      //
+      // L'état du compte (supprimé, suspendu) était examiné AVANT, et il
+      // répondait « Ce compte a été supprimé. » ou « Votre compte est
+      // inactif » à qui ne connaissait pas le mot de passe. Un script
+      // parcourait une liste d'adresses et triait les inscrites des autres en
+      // une requête chacune. Pire, le chemin suspendu ne passait même pas par
+      // bcrypt : il répondait plus vite, donc l'énumération marchait au
+      // message ET au temps — ce qui annulait le hachage factice posé juste
+      // au-dessus contre le chronométrage.
+      //
+      // Désormais tous les chemins coûtent exactement un bcrypt, et seul qui
+      // donne le BON mot de passe apprend l'état du compte. C'est nécessaire :
+      // un compte suspendu doit savoir pourquoi il n'entre pas.
+      //
+      // La ligne de partage avec l'inscription est volontaire. L'inscription
+      // continue de dire « cette adresse est déjà associée à un compte » —
+      // là, la personne agit sur SA propre adresse et doit être renvoyée vers
+      // la connexion. La connexion, elle, n'a aucune raison de confirmer
+      // l'existence d'un compte à qui n'en connaît pas le mot de passe.
+      const valid = await bcrypt.compare(mot_de_passe, utilisateur.mot_de_passe);
+      if (!valid) {
+        return { success: false, error: 'Identifiant ou mot de passe incorrect' };
+      }
+
       if (utilisateur.compteSupprime) {
-        await bcrypt.compare(mot_de_passe, HASH_FACTICE);
         return { success: false, error: 'Ce compte a été supprimé.' };
       }
 
       if (utilisateur.statut !== 'actif') {
         return { success: false, error: `Votre compte est ${utilisateur.statut}` };
-      }
-
-      const valid = await bcrypt.compare(mot_de_passe, utilisateur.mot_de_passe);
-      if (!valid) {
-        return { success: false, message: 'Identifiant ou mot de passe incorrect' };
       }
 
       return await AuthService.ouvrirSession(utilisateur, contexte);

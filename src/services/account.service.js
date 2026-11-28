@@ -152,7 +152,13 @@ class AccountService {
   }
 
   static async forgotPassword(email) {
-    const utilisateur = await Utilisateur.findOne({ where: { email } });
+    // Les adresses sont stockées en minuscules. Sans cette normalisation,
+    // « Foo@Bar.com » ne trouvait personne, répondait « Si cet email
+    // existe… » et n'envoyait rien : la personne attendait un message qui ne
+    // partirait jamais. Partout ailleurs le projet fait la même chose.
+    const adresse = String(email || '').trim().toLowerCase();
+
+    const utilisateur = await Utilisateur.findOne({ where: { email: adresse } });
     if (!utilisateur) {
       return { success: true, message: 'Si cet email existe, un code OTP a été envoyé' };
     }
@@ -165,14 +171,14 @@ class AccountService {
     await UserOtp.create({ utilisateurId: utilisateur.id, otpHash, expiresAt });
 
     // Réinitialiser le compteur de tentatives pour cette adresse
-    _resetOtpLimit(email);
+    _resetOtpLimit(adresse);
 
     try {
       await sendOtpEmail({ to: utilisateur.email, nom: utilisateur.nom, otp });
     } catch (mailErr) {
       logger.warn('[OTP] Échec envoi email Resend', { message: mailErr.message });
       if (process.env.NODE_ENV !== 'production') {
-        logger.info(`[OTP DEV] Code pour ${email}: ${otp}`);
+        logger.info(`[OTP DEV] Code pour ${adresse}: ${otp}`);
       }
     }
 
@@ -180,11 +186,30 @@ class AccountService {
   }
 
   static async resetPassword(email, otp, nouveauMdp) {
-    // Limite par email avant de vérifier le code (5 essais par code, comme l'inscription)
-    _checkOtpLimit(email);
+    const adresse = String(email || '').trim().toLowerCase();
 
-    const utilisateur = await Utilisateur.findOne({ where: { email } });
-    if (!utilisateur) return { success: false, message: 'Email introuvable' };
+    // Limite par email avant de vérifier le code (5 essais par code, comme l'inscription)
+    _checkOtpLimit(adresse);
+
+    // UN SEUL MESSAGE POUR TOUS LES REFUS — A-04.
+    //
+    // Cette méthode répondait « Email introuvable » pour une adresse inconnue
+    // et « Code OTP invalide ou expiré » pour une adresse inscrite : le même
+    // oracle d'énumération que M-01 à la connexion, en une requête, et sans
+    // même avoir besoin d'un code. `forgotPassword`, juste au-dessus, était
+    // prudent — celui-ci défaisait sa prudence.
+    //
+    // Le parcours ne perd rien : qui a demandé un code sait quelle adresse il
+    // a saisie, et `forgotPassword` lui a déjà répondu « si cet email
+    // existe… ». Une seule phrase, donc, pour l'adresse inconnue, le compte
+    // fermé, le code absent, expiré ou faux.
+    const refus = { success: false, message: 'Code OTP invalide ou expiré' };
+
+    const utilisateur = await Utilisateur.findOne({ where: { email: adresse } });
+    if (!utilisateur) return refus;
+    // Un compte supprimé ne peut plus se connecter : lui réinitialiser son
+    // mot de passe n'a pas de sens, et le dire désignerait l'adresse.
+    if (utilisateur.compteSupprime) return refus;
 
     const otpRecord = await UserOtp.findOne({
       where: {
@@ -193,14 +218,12 @@ class AccountService {
       }
     });
 
-    if (!otpRecord) return { success: false, message: 'Code OTP invalide ou expiré' };
+    if (!otpRecord) return refus;
 
     const valid = await bcrypt.compare(otp, otpRecord.otpHash);
-    if (!valid) {
-      return { success: false, message: 'Code OTP incorrect' };
-    }
+    if (!valid) return refus;
 
-    _resetOtpLimit(email); // succès — réinitialiser le compteur
+    _resetOtpLimit(adresse); // succès — réinitialiser le compteur
 
     const hash = await bcrypt.hash(nouveauMdp, bcryptConfig.saltRounds);
     await utilisateur.update({ mot_de_passe: hash });

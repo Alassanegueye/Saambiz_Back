@@ -12,11 +12,12 @@
  *   - les trois secrets JWT sont distincts, ce qui ferme la confusion entre
  *     jeton d'accès, de rafraîchissement et de réinitialisation.
  *
- * Et deux défauts de l'audit du 23 novembre 2026 sont documentés ici en
- * `test.failing` :
+ * Deux défauts de l'audit du 23 novembre 2026 étaient documentés ici en
+ * `test.failing`. Ils sont corrigés, et ces tests les retiennent :
  *
- *   - B-07 / M-01 : l'état du compte est révélé AVANT la vérification du mot
- *     de passe, ce qui rouvre l'énumération que le hachage factice ferme ;
+ *   - B-07 / M-01 : l'état du compte était révélé AVANT la vérification du
+ *     mot de passe, ce qui rouvrait l'énumération que le hachage factice
+ *     ferme. Les deux contrôles passent maintenant après `bcrypt.compare` ;
  *   - E-04 / L-01 : `jwt.verify` est appelé sans épingler l'algorithme.
  *
  * Note sur L-04, que ce fichier ne peut pas prouver : la référence de commande
@@ -290,7 +291,7 @@ describe('T-04 — énumération de comptes', () => {
     espion.mockRestore();
   });
 
-  it.failing('un compte SUPPRIMÉ ne se distingue pas d\'un compte inconnu (M-01)', async () => {
+  it('un compte SUPPRIMÉ ne se distingue pas d\'un compte inconnu (M-01)', async () => {
     mockUtilisateurFindOne.mockResolvedValue({
       id: 'u1', email: 'supprime@exemple.test',
       compteSupprime: true, statut: 'inactif',
@@ -302,14 +303,14 @@ describe('T-04 — énumération de comptes', () => {
       mot_de_passe: 'MauvaisMotDePasse1!',
     });
 
-    // Attendu avec un mot de passe FAUX : le message générique.
-    // Constaté : « Ce compte a été supprimé. » — ce qui confirme à
+    // Avec un mot de passe FAUX : le message générique. Avant le correctif,
+    // la réponse était « Ce compte a été supprimé. » — ce qui confirmait à
     // l'attaquant que l'adresse est inscrite, sans qu'il connaisse le mot
     // de passe.
     expect(r.error || r.message).toMatch(/identifiant ou mot de passe incorrect/i);
   });
 
-  it.failing('un compte SUSPENDU ne se distingue pas d\'un compte inconnu (M-01)', async () => {
+  it('un compte SUSPENDU ne se distingue pas d\'un compte inconnu (M-01)', async () => {
     mockUtilisateurFindOne.mockResolvedValue({
       id: 'u2', email: 'suspendu@exemple.test',
       compteSupprime: false, statut: 'inactif',
@@ -321,8 +322,9 @@ describe('T-04 — énumération de comptes', () => {
       mot_de_passe: 'MauvaisMotDePasse1!',
     });
 
-    // Pire que le cas précédent : ce chemin ne passe même pas par bcrypt,
-    // donc il répond plus vite. L'énumération marche au message ET au temps.
+    // Pire que le cas précédent avant le correctif : ce chemin ne passait
+    // même pas par bcrypt, donc il répondait plus vite. L'énumération
+    // marchait au message ET au temps.
     expect(r.error || r.message).toMatch(/identifiant ou mot de passe incorrect/i);
   });
 
