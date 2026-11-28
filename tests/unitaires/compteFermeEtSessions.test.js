@@ -118,6 +118,112 @@ describe('A-06 — les routeurs authentifiés vérifient le statut du compte', (
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+//  `checkActiveUser` lui-même : une valeur absente n'est pas une suspension
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Le modèle déclare `statut: ENUM('actif','inactif')` avec `defaultValue:
+ * 'actif'` mais SANS `allowNull: false` : une ligne à NULL est donc possible
+ * en base. Le middleware lisait « tout ce qui n'est pas `'actif'` », donc il
+ * aurait refusé un tel compte — et depuis qu'il est posé sur le routeur
+ * `acheteurs`, cela veut dire le CATALOGUE ENTIER : liste des produits, liste
+ * des boutiques, fiche produit, boutiques proches.
+ *
+ * La bonne réponse n'est pas d'aller vérifier en production qu'il n'y a zéro
+ * ligne à NULL, c'est de lire l'absence comme « actif » — ce que
+ * `src/utils/formatUser.js` fait déjà, avec le même raisonnement écrit noir
+ * sur blanc : « le défaut du modèle est actif, une valeur absente ne doit pas
+ * se lire comme une suspension ».
+ */
+describe('checkActiveUser — lecture du statut', () => {
+  const checkActiveUser = require('../../src/middlewares/checkActiveUser.middleware');
+
+  /** Fausse réponse Express qui retient ce qu'on lui a donné. */
+  function reponse() {
+    const res = {
+      code: null,
+      corps: null,
+      status(c) { this.code = c; return this; },
+      json(b) { this.corps = b; return this; },
+    };
+    return res;
+  }
+
+  const appeler = (user) => {
+    const res = reponse();
+    const suivant = jest.fn();
+    checkActiveUser({ user }, res, suivant);
+    return { res, suivant };
+  };
+
+  test('un compte actif passe', () => {
+    const { suivant, res } = appeler({ id: 'u1', statut: 'actif' });
+    expect(suivant).toHaveBeenCalled();
+    expect(res.code).toBeNull();
+  });
+
+  test('un statut ABSENT passe aussi — ce n\'est pas une suspension', () => {
+    // Le cas qui refusait tout le catalogue à une ligne mal remplie.
+    for (const statut of [null, undefined, '']) {
+      const { suivant } = appeler({ id: 'u1', statut });
+      expect(suivant).toHaveBeenCalled();
+    }
+  });
+
+  test('un compte inactif est refusé en 403', () => {
+    const { res, suivant } = appeler({ id: 'u1', statut: 'inactif' });
+    expect(suivant).not.toHaveBeenCalled();
+    expect(res.code).toBe(403);
+  });
+
+  test('le 403 porte un code applicatif stable', () => {
+    // Le client ne doit pas avoir à reconnaître ce refus au TEXTE du
+    // message : une reformulation côté serveur casserait son aiguillage.
+    const { res } = appeler({ id: 'u1', statut: 'inactif' });
+    expect(res.corps.code).toBe('COMPTE_DESACTIVE');
+    expect(res.corps.success).toBe(false);
+  });
+
+  test('un compte supprimé par son titulaire a son propre code', () => {
+    // L'application n'a pas à l'envoyer « contacter le support » : son compte
+    // n'existe plus, il doit en ouvrir un autre.
+    const { res, suivant } = appeler({ id: 'u1', statut: 'actif', compteSupprime: true });
+    expect(suivant).not.toHaveBeenCalled();
+    expect(res.code).toBe(403);
+    expect(res.corps.code).toBe('COMPTE_SUPPRIME');
+  });
+
+  test('sans utilisateur du tout, c\'est 401 et non 403', () => {
+    const { res } = appeler(undefined);
+    expect(res.code).toBe(401);
+    expect(res.corps.success).toBe(false);
+  });
+
+  test('le modèle interdit désormais un statut absent', () => {
+    // Ceinture, en plus de la lecture défensive. Lu dans le fichier : ce
+    // test-ci mocke `config/db`, donc importer le modèle n'est pas possible.
+    const modele = fs.readFileSync(
+      path.join(__dirname, '..', '..', 'src', 'models', 'utilisateur.model.js'),
+      'utf8',
+    );
+    const declaration = modele.match(/statut:\s*\{[\s\S]*?\}/)[0];
+    expect(declaration).toMatch(/allowNull:\s*false/);
+  });
+
+  test('et une migration remplit les lignes existantes', () => {
+    // Sans ce remplissage, `ALTER COLUMN … SET NOT NULL` échouerait sur une
+    // base qui contient déjà des NULL, et `bootstrap.js` refuserait de
+    // démarrer le serveur — le conteneur redémarrerait en boucle.
+    const sql = fs.readFileSync(
+      path.join(__dirname, '..', '..', 'migrations', '20261128_statut_non_nul.sql'),
+      'utf8',
+    );
+    expect(sql).toMatch(/UPDATE utilisateur SET statut = 'actif' WHERE statut IS NULL/);
+    expect(sql.indexOf('UPDATE utilisateur')).toBeLessThan(sql.indexOf('SET NOT NULL'));
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
 //  A-05 — la suspension ferme les sessions ouvertes
 // ═══════════════════════════════════════════════════════════════════════════
 

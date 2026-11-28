@@ -44,8 +44,15 @@ const User = sequelize.define('User', {
     defaultValue: 'Acheteur',
     allowNull: false
     },
+  // `allowNull: false` en plus du défaut : sans lui, une ligne à NULL était
+  // possible, et tout code qui lit « différent de actif » y voyait une
+  // suspension. `checkActiveUser` lit désormais `'inactif'` explicitement
+  // (c'est la protection qui compte, puisqu'elle ne dépend pas de la base) ;
+  // cette contrainte est la ceinture, et `20261128_statut_non_nul.sql`
+  // remplit les lignes existantes.
   statut: {
     type: DataTypes.ENUM('actif', 'inactif'),
+    allowNull: false,
     defaultValue: 'actif'
   },
   // Compte supprimé par son titulaire : les données restent en base, mais
