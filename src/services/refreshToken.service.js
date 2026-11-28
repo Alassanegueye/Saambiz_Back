@@ -13,10 +13,52 @@ const echecIgnore = require('../utils/echecIgnore');
  * ces jetons finissent toujours par diverger sur un détail — et le détail,
  * en sécurité, c'est la faille.
  */
-// Délai pendant lequel un jeton déjà remplacé peut encore être présenté.
+/**
+ * Délai pendant lequel un jeton déjà remplacé peut encore être présenté.
+ *
+ * ━━ CETTE CONSTANTE PORTE LE PARC DÉJÀ INSTALLÉ. NE PAS LA RACCOURCIR. ━━
+ *
+ * Le lien de cause à effet traverse deux dépôts, il est donc introuvable pour
+ * qui ne lit que celui-ci. Le voici.
+ *
+ * L'application publiée en 1.0.0+12 — celle qui est sur les téléphones, et
+ * qu'on ne peut pas mettre à jour — relance `/auth/refresh` AVEC LE MÊME
+ * JETON après certains échecs réseau, dont `receiveTimeout` : un cas où la
+ * requête EST partie et a abouti. Sur un réseau sénégalais c'est banal. La
+ * première requête arrive, le serveur consomme le jeton et répond, la réponse
+ * se perd en route, et la relance présente deux secondes plus tard un jeton
+ * déjà consommé.
+ *
+ * Ce rejeu-là est LÉGITIME. S'il faisait tomber la famille, chaque réponse
+ * perdue deviendrait une déconnexion forcée — pour tout le parc, d'un coup.
+ *
+ * Ce qui l'évite est l'ORDRE des contrôles dans `faireTourner` : la grâce est
+ * évaluée D'ABORD, et `_rejeuDetecte` ne s'exécute que si elle ne s'applique
+ * pas. Une relance qui arrive quelques secondes après la rotation tombe très
+ * à l'intérieur de ces dix minutes : elle réussit, l'utilisateur ne voit
+ * rien. La révocation de famille ne vise donc que le rejeu HORS grâce — un
+ * jeton exfiltré et retenté plus tard, exactement sa cible.
+ *
+ * Le client a été corrigé depuis (il ne relance plus sur `receiveTimeout`),
+ * et c'est précisément le piège : « plus personne ne relance » sera vrai des
+ * nouvelles versions bien avant de l'être du parc. Tant que des téléphones
+ * portent la 1.0.0+12, raccourcir ce délai les déconnecte.
+ *
+ * `rejeuJetonRenouvellement.test.js` fige ce lien, section « le parc déjà
+ * installé ».
+ */
 const DELAI_GRACE_MS = 10 * 60 * 1000;
 
 class RefreshTokenService {
+  /**
+   * Exposé pour que le délai de grâce soit VÉRIFIABLE par un test. Voir le
+   * commentaire de `DELAI_GRACE_MS` : cette valeur porte le parc installé, et
+   * une protection qu'aucun test ne retient se perd au premier remaniement.
+   */
+  static get DELAI_GRACE_MS() {
+    return DELAI_GRACE_MS;
+  }
+
   /** Empreinte stockée en base. Le jeton en clair ne sort jamais d'ici. */
   static _hash(token) {
     return crypto.createHash('sha256').update(token).digest('hex');

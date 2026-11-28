@@ -278,6 +278,77 @@ describe('le délai de grâce reste en place', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+//  LE PARC DÉJÀ INSTALLÉ — ce que `DELAI_GRACE_MS` porte
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Ces deux tests existent pour qu'on ne raccourcisse pas `DELAI_GRACE_MS`.
+ *
+ * L'application publiée en 1.0.0+12 relance `/auth/refresh` AVEC LE MÊME
+ * JETON après certains échecs réseau, dont `receiveTimeout` : un cas où la
+ * requête est partie et a abouti. La réponse se perd, la relance arrive deux
+ * secondes plus tard avec un jeton déjà consommé. Ce rejeu est LÉGITIME, et
+ * s'il faisait tomber la famille, chaque réponse perdue déconnecterait
+ * l'utilisateur.
+ *
+ * Le client a été corrigé depuis. C'est le piège : « plus personne ne
+ * relance » sera vrai des nouvelles versions bien avant de l'être des
+ * téléphones. Tant que la 1.0.0+12 circule, ce délai la porte.
+ */
+describe('le parc déjà installé relance avec le même jeton', () => {
+  test('une relance deux secondes après la rotation RÉUSSIT', async () => {
+    const consomme = ligne({
+      revokedAt: new Date(Date.now() - 2000),
+      rotatedAt: new Date(Date.now() - 2000),
+      remplacePar: 'R2',
+    });
+    RefreshToken.findOne.mockResolvedValue(consomme);
+    RefreshToken.findByPk.mockResolvedValue({ id: 'R2', revokedAt: null, rotatedAt: null });
+    RefreshToken.create.mockResolvedValue({ id: 'R3', famille: 'F1' });
+
+    const r = await RefreshTokenService.faireTourner(jetonPour(), {
+      userAgent: 'Dart/3.5 (dart:io)',
+    });
+
+    // L'utilisateur ne doit rien voir : nouveau jeton, session continuée.
+    expect(r.valide).toBe(true);
+    expect(r.token).toBeTruthy();
+    expect(r.rejeu).toBeUndefined();
+  });
+
+  test('et elle ne fait PAS tomber la famille', async () => {
+    const consomme = ligne({
+      revokedAt: new Date(Date.now() - 2000),
+      rotatedAt: new Date(Date.now() - 2000),
+      remplacePar: 'R2',
+    });
+    RefreshToken.findOne.mockResolvedValue(consomme);
+    RefreshToken.findByPk.mockResolvedValue({ id: 'R2', revokedAt: null, rotatedAt: null });
+    RefreshToken.create.mockResolvedValue({ id: 'R3', famille: 'F1' });
+
+    await RefreshTokenService.faireTourner(jetonPour());
+
+    // Si ce test tombe, c'est que la grâce n'est plus évaluée AVANT la
+    // détection de rejeu — ou que le délai a été raccourci sous les quelques
+    // secondes que met une relance. Dans les deux cas, chaque réponse perdue
+    // sur un réseau faible déconnecte tout le parc 1.0.0+12.
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      'refresh_rejeu_detecte',
+      expect.anything(),
+    );
+  });
+
+  test('le délai laisse largement la place à une relance réseau', () => {
+    // Le client attend deux secondes avant de relancer. Dix minutes laissent
+    // aussi la place à une application fermée pendant la réponse et rouverte
+    // plus tard. Un seuil sous la minute serait trop juste pour le premier
+    // cas, et hors sujet pour le second.
+    const { DELAI_GRACE_MS } = RefreshTokenService;
+    expect(DELAI_GRACE_MS).toBeGreaterThanOrEqual(60 * 1000);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
 //  La famille se transmet le long de la chaîne
 // ═══════════════════════════════════════════════════════════════════════════
 
