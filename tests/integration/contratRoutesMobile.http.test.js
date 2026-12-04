@@ -166,6 +166,39 @@ const ROUTES = [
   { methode: 'GET', chemin: '/vendeur/vitrine/secteurs', url: '/vendeur/vitrine/secteurs', protegee: true },
 ];
 
+/**
+ * « Cette route est-elle montée ? » ne se prouve PAS par « le statut n'est pas
+ * 404 ».
+ *
+ * Quatre routes publiques du catalogue — `/catalogue/boutiques/:id`,
+ * `/catalogue/produits/:id`, `/categories/:id`, `/categories/:id/boutiques` —
+ * cherchent une ligne par identifiant et répondent LÉGITIMEMENT 404 quand elle
+ * n'existe pas. Pour elles, un 404 correct était indistinguable d'une route
+ * absente, et ce test ne passait que parce qu'aucune base n'est joignable en
+ * test : le gestionnaire échouait plus tôt, en 500.
+ *
+ * Or `src/config/db.js` retombe sur `localhost:5432` quand `DB_HOST` est
+ * absent. Sur une machine où un PostgreSQL écoute — celle d'un développeur —
+ * la requête aboutit parfois, trouve zéro ligne, et rend 404 : le test tombait
+ * alors de façon intermittente, au rythme des connexions qui obtenaient leur
+ * place dans le pool. Vérifié en pointant la suite sur une base réelle vide :
+ * huit assertions tombaient d'un coup, toutes ici.
+ *
+ * Le discriminant est la FORME de la réponse, pas son statut :
+ *
+ *   - route ABSENTE  → 404 `text/html`, le 404 nu d'Express (`app.js` n'a
+ *     aucun attrape-tout), donc aucun champ `success` ;
+ *   - route MONTÉE   → réponse applicative passée par `errorHandler`, qui
+ *     renvoie toujours `{ success: false, message }` en JSON.
+ *
+ * Un 404 applicatif prouve donc qu'un gestionnaire a répondu — c'est-à-dire
+ * que la route est bien montée, ce que ce test cherche à établir.
+ */
+function routeMontee(res) {
+  if (res.status !== 404) return true;
+  return res.body?.success === false;
+}
+
 /** Envoie la requête sans jeton. */
 function appeler(base, route) {
   const agent = request(app);
@@ -184,7 +217,10 @@ describe('Contrat des routes mobiles', () => {
       '%s est montée',
       async (_nom, route) => {
         const res = await appeler(base, route);
-        expect(res.status).not.toBe(404);
+
+        // Voir `routeMontee` : un 404 applicatif est la preuve qu'un
+        // gestionnaire a répondu ; seul le 404 nu d'Express dit « absente ».
+        expect(routeMontee(res)).toBe(true);
       },
     );
   });
