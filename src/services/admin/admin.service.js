@@ -297,10 +297,35 @@ class AdminService {
     return { message: 'Vendeur suspendu avec succès' };
   }
 
+  /**
+   * Un compte fermé par son titulaire ne se « réactive » pas.
+   *
+   * Sans ce contrôle, `update({ statut: 'actif' })` laissait la ligne avec
+   * `compteSupprime = true` ET `statut = 'actif'` — un état que rien n'attend.
+   * `checkActiveUser` refuse bien ce compte, sur sa branche « supprimé », mais
+   * en joignant `statut: req.user.statut ?? null` : un client qui s'appuie sur
+   * ce champ plutôt que sur le `code` ignore alors le refus, et la personne
+   * reste bloquée sur un message sans issue le temps de son jeton d'accès.
+   *
+   * On REFUSE plutôt que d'effacer `compteSupprime` : réactiver silencieusement
+   * ressusciterait un compte dont le titulaire a demandé la fermeture — un
+   * droit que Google Play exige d'offrir — et dont l'adresse e-mail et le
+   * numéro sont réservés par cette fermeture.
+   */
+  static _refuserSiSupprime(compte) {
+    if (compte.compteSupprime === true) {
+      throw new ConflictError(
+        'Ce compte a été supprimé par son titulaire : il ne peut pas être '
+        + 'réactivé. La personne doit ouvrir un nouveau compte.',
+      );
+    }
+  }
+
   // 9. Activer un vendeur
   static async activerVendeur(vendeurId) {
     const vendeur = await Utilisateur.findOne({ where: { id: vendeurId, role: 'Vendeur' } });
     if (!vendeur) throw new NotFoundError('Vendeur introuvable');
+    AdminService._refuserSiSupprime(vendeur);
     await vendeur.update({ statut: 'actif' });
     AdminService._prevenir(
       vendeurId,
@@ -606,10 +631,12 @@ class AdminService {
     return { message: 'Informations mises à jour', utilisateur: brut };
   }
 
-  /** Réactive un client suspendu. */
+  /** Réactive un client SUSPENDU — jamais un compte supprimé, voir
+   * [_refuserSiSupprime]. */
   static async activerAcheteur(acheteurId) {
     const acheteur = await Utilisateur.findOne({ where: { id: acheteurId, role: 'Acheteur' } });
     if (!acheteur) throw new NotFoundError('Acheteur introuvable');
+    AdminService._refuserSiSupprime(acheteur);
     await acheteur.update({ statut: 'actif' });
     return { message: 'Client réactivé avec succès' };
   }
