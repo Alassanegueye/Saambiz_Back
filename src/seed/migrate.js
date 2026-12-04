@@ -75,12 +75,20 @@ async function migrate() {
     } catch (err) {
       logger.error(`[migrate] Échec sur ${fichier}`, { message: err.message });
       echecs.push({ fichier, err });
-      // INDISPENSABLE, et pas une précaution. Les fichiers portent leur propre
-      // `BEGIN` (24 des 44) : quand l'un échoue, PostgreSQL abandonne la
-      // transaction, le `COMMIT` ne passe pas, et la connexion rendue au pool
-      // reste en « current transaction is aborted ». La boucle continuait donc
-      // sur une connexion morte, et TOUS les fichiers suivants échouaient quels
-      // qu'ils soient — ce qui contredisait l'indépendance annoncée plus haut.
+      // INDISPENSABLE, et pas une précaution. **20 des 44** fichiers ouvrent
+      // leur propre transaction par un `BEGIN;` d'instruction : quand l'un
+      // échoue, PostgreSQL abandonne la transaction, le `COMMIT` ne passe pas,
+      // et la connexion rendue au pool reste en « current transaction is
+      // aborted ». La boucle continuait donc sur une connexion morte, et TOUS
+      // les fichiers suivants échouaient quels qu'ils soient — ce qui
+      // contredisait l'indépendance annoncée plus haut.
+      //
+      // Le chiffre se vérifie par `grep -lE '^[[:space:]]*BEGIN[[:space:]]*;'`
+      // et non par une recherche du mot « begin », qui en trouve 24 : les 4
+      // d'écart sont les `BEGIN` des blocs `DO $$ … END $$` (8 fichiers en
+      // contiennent). Un `BEGIN` de bloc plpgsql n'ouvre AUCUNE transaction et
+      // ne peut donc pas empoisonner la connexion. La distinction est notée
+      // parce que le premier chiffre écrit ici était le mauvais.
       //
       // Mesuré avant d'écrire ceci : un échec sur `20261128_refresh_famille`
       // emportait `20261128_statut_non_nul` et
