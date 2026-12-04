@@ -309,8 +309,21 @@ class AdminService {
    *
    * On REFUSE plutôt que d'effacer `compteSupprime` : réactiver silencieusement
    * ressusciterait un compte dont le titulaire a demandé la fermeture — un
-   * droit que Google Play exige d'offrir — et dont l'adresse e-mail et le
-   * numéro sont réservés par cette fermeture.
+   * droit que Google Play exige d'offrir.
+   *
+   * ── L'ARGUMENT A CHANGÉ, PAS LA DÉCISION ──
+   *
+   * Ce commentaire ajoutait que l'adresse e-mail et le numéro « sont réservés
+   * par cette fermeture ». C'était vrai à l'écriture ; la fusion de
+   * `origin/main` l'a rendu faux. `migrations/20261127_sessions_compte.sql`
+   * LIBÈRE au contraire l'adresse d'un compte supprimé — réécrite en
+   * `supprime.<id8>.<adresse>`, téléphone à NULL — pour qu'un nouveau compte
+   * puisse l'utiliser, les comptes successifs d'une même personne étant
+   * rattachés par `personne_id`.
+   *
+   * Le refus n'en est que plus nécessaire : l'adresse de ce compte fermé
+   * appartient peut-être déjà à un compte NEUF. Le réactiver ferait coexister
+   * deux comptes sur la même adresse, dont un que son titulaire croit fermé.
    */
   static _refuserSiSupprime(compte) {
     if (compte.compteSupprime === true) {
