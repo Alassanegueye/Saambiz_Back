@@ -62,10 +62,30 @@ const echecIgnore = require('../utils/echecIgnore');
  * mobile est postérieur au parc publié : « le client ne relance plus » est
  * vrai des nouvelles versions, et le sera des téléphones bien plus tard.
  *
- * À ne pas confondre avec `rejeu_reseau.dart`, qui est un autre mécanisme :
- * celui-là ne rejoue que les GET et HEAD, et n'est pas branché sur le Dio de
- * session. Ce n'est pas lui qui rejoue le jeton, c'est la relance écrite en
- * dur dans `reprendre()`.
+ * ━━ OÙ EXACTEMENT, PARCE QUE LE CHERCHER AU MAUVAIS ENDROIT FAIT CONCLURE
+ *    QUE LA PRÉMISSE EST FAUSSE ━━
+ *
+ *   git show c721d33:…/session_service.dart | grep -n "_vautUneRelance"
+ *     → 110 : la définition ;  130 : UN SEUL site d'appel.
+ *
+ * Ce site est dans `reprendre()` (déclarée ligne 120) : la reprise d'un compte
+ * mémorisé dont la session est restée ouverte, donc un toucher sur l'écran de
+ * choix de compte. C'est là, et seulement là, que le client enchaîne
+ * `Future.delayed(2 s)` puis un second `dio.post('/auth/refresh')`.
+ *
+ * `_renouveler()`, le chemin du 401 ordinaire, ne poste QU'UNE FOIS : un
+ * `dio.post`, aucun `delayed`. La fenêtre de 62 secondes porte donc sur la
+ * REPRISE DE COMPTE, pas sur chaque rafraîchissement. Qui cherche la relance
+ * dans le chemin du 401 ne la trouvera pas, et en déduira à tort que tout ceci
+ * est faux.
+ *
+ * La conclusion ne bouge pas pour autant : `reprendre()` fait tourner le jeton
+ * exactement comme `_renouveler()`, et c'est le même `faireTourner` qui le
+ * reçoit.
+ *
+ * À ne pas confondre non plus avec `rejeu_reseau.dart`, qui est un troisième
+ * mécanisme : celui-là ne rejoue que les GET et HEAD, et n'est pas branché sur
+ * le Dio de session. Ce n'est pas lui qui rejoue le jeton.
  *
  * ━━ D'OÙ VIENNENT CES DIX MINUTES ━━
  *

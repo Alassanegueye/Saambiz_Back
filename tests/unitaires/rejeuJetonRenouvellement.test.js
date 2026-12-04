@@ -304,6 +304,16 @@ describe('le délai de grâce reste en place', () => {
  * `git merge-base --is-ancestor ca814b6 c721d33` est FAUX : le build 12 est
  * entre les deux. Le correctif mobile est postérieur au parc.
  *
+ * ── ET OÙ, PRÉCISÉMENT ──
+ *
+ * `_vautUneRelance` n'a qu'UN site d'appel dans ce build, ligne 130, situé
+ * dans `reprendre()` (ligne 120) : la reprise d'un compte mémorisé, donc un
+ * toucher sur l'écran de choix de compte. `_renouveler()`, le chemin du 401
+ * ordinaire, ne poste qu'une fois, sans `delayed`. La fenêtre de 62 s porte
+ * donc sur la REPRISE DE COMPTE, pas sur chaque rafraîchissement — mais
+ * `reprendre()` fait tourner le jeton par le même `faireTourner`, donc les
+ * tests ci-dessous valent pour elle.
+ *
  * ── D'OÙ VIENT LE PLANCHER ──
  *
  *   60 s  `timeoutReception` (`lib/core/config/env.dart`) : le temps que le
