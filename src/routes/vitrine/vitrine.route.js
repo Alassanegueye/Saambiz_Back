@@ -91,51 +91,45 @@ const limiteMessage = rateLimit({
 // Déclarée avant `/:slug` : sans cela, « commande » serait pris pour un slug.
 router.get('/commande/:reference', limiteSuivi, VitrineController.suivreCommande);
 
-/**
- * @swagger
- * /vitrine/suivi/{jeton}:
- *   get:
- *     summary: Suivre ses commandes par lien unique, sans compte
- *     tags: [Vitrine]
- *     parameters:
- *       - in: path
- *         name: jeton
- *         required: true
- *         schema: { type: string }
- *     responses:
- *       200: { description: Commandes de l'adresse liée au lien }
- *       404: { description: Lien inconnu }
- *       410: { description: Lien expiré — en redemander un }
- */
-router.get('/suivi/:jeton', limiteSuivi, VitrineController.suivreParLien);
-
-/**
- * Redemander un lien. Plafond plus serré que la consultation : c'est une
- * route qui ENVOIE un email, et une boîte qu'on inonde est une plainte pour
- * courrier indésirable. Trois par quart d'heure et par adresse IP suffisent
- * à quelqu'un qui s'est trompé de boîte.
- */
-const limiteDemandeLien = rateLimit({
+// Modifier ou annuler une commande depuis saambiz.com : plus rare qu'une
+// consultation, plafond plus bas.
+const limiteModificationSuivi = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: Number(process.env.VITRINE_LIEN_RATE_LIMIT_MAX) || 3,
+  max: Number(process.env.VITRINE_SUIVI_MODIFICATION_RATE_LIMIT_MAX) || 15,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
     success: false,
-    message: 'Trop de demandes. Réessayez dans quelques minutes.',
+    message: 'Trop de modifications depuis cette connexion. Réessayez dans quelques minutes.',
   },
 });
 
 /**
  * @swagger
- * /vitrine/suivi/demander-lien:
- *   post:
- *     summary: Recevoir un nouveau lien de suivi par email
+ * /vitrine/suivi/{reference}:
+ *   get:
+ *     summary: Suivre une commande sans compte (saambiz.com) — numéro de commande ET téléphone
+ *     description: Le téléphone doit être celui donné en commandant (403 TELEPHONE_INCORRECT sinon). PATCH et annulation demandent `telephoneClient` dans le corps.
  *     tags: [Vitrine]
+ *     parameters:
+ *       - { in: path, name: reference, required: true, schema: { type: string } }
+ *       - { in: query, name: telephone, required: true, schema: { type: string } }
  *     responses:
- *       200: { description: Réponse identique que l'adresse existe ou non }
+ *       200: { description: La commande, son état et les actions possibles }
+ *       400: { description: Téléphone absent ou invalide (TELEPHONE_REQUIS) }
+ *       403: { description: Le téléphone ne correspond pas à la commande (TELEPHONE_INCORRECT) }
+ *       404: { description: Aucune commande ne correspond }
+ *   patch:
+ *     summary: Modifier l'adresse, le téléphone ou la note (avant acceptation par la boutique)
+ *     tags: [Vitrine]
+ * /vitrine/suivi/{reference}/annuler:
+ *   post:
+ *     summary: Annuler la commande (avant sa préparation)
+ *     tags: [Vitrine]
  */
-router.post('/suivi/demander-lien', limiteDemandeLien, VitrineController.demanderLienSuivi);
+router.get('/suivi/:reference', limiteSuivi, VitrineController.suivreParNumero);
+router.patch('/suivi/:reference', limiteSuivi, limiteModificationSuivi, VitrineController.modifierParNumero);
+router.post('/suivi/:reference/annuler', limiteSuivi, limiteModificationSuivi, VitrineController.annulerParNumero);
 
 /**
  * @swagger

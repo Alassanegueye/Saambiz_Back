@@ -43,6 +43,11 @@ const authMiddleware = asyncHandler(async (req, res, next) => {
   // Ajouter l'utilisateur à la requête pour les prochains middlewares / contrôleurs
   req.user = utilisateur;
 
+  // Code d'accès vérifié pour cette session (administrateurs) : voir isAdmin.
+  // Claim `ca`, posé à la connexion après saisie du code. Indépendant de `sid`
+  // ci-dessous : l'un dit QUI, l'autre dit AVEC QUEL NIVEAU DE PREUVE.
+  req.codeAccesVerifie = decoded.ca === true;
+
   // DE QUELLE SESSION vient cette requête. Le claim `sid` désigne la ligne de
   // rafraîchissement émise avec ce jeton d'accès. Sans lui, « fermer toutes
   // les autres sessions » est impossible : on ne sait pas laquelle épargner.

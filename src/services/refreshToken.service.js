@@ -315,7 +315,15 @@ class RefreshTokenService {
       });
     }
 
-    return { valide: true, utilisateurId: controle.utilisateurId, token: nouveau, ligne };
+    // Le code d'accès vérifié (administrateurs) suit la session à travers la
+    // rotation. Posé APRÈS la rotation, donc après la grâce comme après le
+    // chemin ordinaire : dans les deux cas `controle.enregistrement` est la
+    // ligne que le nouveau jeton remplace, c'est bien d'elle qu'il hérite.
+    const codeAcces = await this._transmettreCodeAcces(controle.enregistrement.id, ligne?.id);
+
+    return {
+      valide: true, utilisateurId: controle.utilisateurId, token: nouveau, ligne, codeAcces,
+    };
   }
 
   /** La ligne d'un jeton, si sa signature tient. */
@@ -326,6 +334,28 @@ class RefreshTokenService {
       return null;
     }
     return RefreshToken.findOne({ where: { tokenHash: this._hash(token) } });
+  }
+
+  /**
+   * Le code d'accès vérifié (administrateurs) suit la session : la ligne
+   * remplaçante reprend le drapeau de l'ancienne. Renvoie vrai s'il est posé.
+   * Colonne absente (migration non passée) : faux, le code sera redemandé.
+   */
+  static async _transmettreCodeAcces(ancienId, nouveauId) {
+    if (!ancienId || !nouveauId) return false;
+    try {
+      const [lignes] = await RefreshToken.sequelize.query(
+        `UPDATE refresh_token n SET code_acces_verifie_le = a.code_acces_verifie_le
+         FROM refresh_token a
+         WHERE n.id = :nouveau AND a.id = :ancien AND a.code_acces_verifie_le IS NOT NULL
+         RETURNING n.id`,
+        { replacements: { nouveau: nouveauId, ancien: ancienId } },
+      );
+      return Array.isArray(lignes) && lignes.length > 0;
+    } catch (err) {
+      logger.warn('refresh_code_acces', { message: err.message });
+      return false;
+    }
   }
 
   /** Jeton remplacé par une rotation il y a moins de DELAI_GRACE_MS. */

@@ -27,14 +27,12 @@ const {
 } = require('../../models');
 const NotificationService = require('../notifications/notification.service');
 const CommandeService = require('../commandes/commande.service');
+const AvisService = require('../avis/avis.service');
 const { BadRequestError, ForbiddenError, NotFoundError } = require('../../errors/AppError');
 const logger = require('../../utils/logger');
 const { normaliserTelephone, erreurTelephone } = require('../../utils/telephone');
 const { estEmailValide } = require('../../utils/email');
 const choisirDansTable = require('../../utils/choixDansTable');
-const LienSuiviService = require('./lienSuivi.service');
-const AvisService = require('../avis/avis.service');
-const { sendLienSuiviEmail } = require('../resend.service');
 
 // Mises en page proposées au vendeur. Trois suffisent à couvrir ce que
 // vendent les boutiques sénégalaises : du prêt-à-porter qui se montre en
@@ -400,13 +398,6 @@ class VitrineService {
       ? Math.round((notes.reduce((s, n) => s + n, 0) / notes.length) * 10) / 10
       : null;
 
-    // Badge « achat vérifié » : même définition que la liste d'avis du
-    // tableau de bord et de l'application (service des avis), pour que les
-    // trois façades disent la même chose. Calculé à la lecture.
-    const avisVerifies = await AvisService.acheteursAvecAchat(
-      boutique.vendeurId, avis.map((a) => a.acheteurId),
-    );
-
     // Sections du vendeur, dans son ordre, avec les produits visibles qu'il
     // y a placés. Une section vide (produits retirés, épuisés) n'apparaît pas.
     const sectionsPerso = Array.isArray(boutique.vitrineSectionsPerso) ? boutique.vitrineSectionsPerso : [];
@@ -434,6 +425,13 @@ class VitrineService {
         produits: exposer((s.produitIds || []).map((id) => parId.get(id)).filter(Boolean)),
       }))
       .filter((s) => s.produits.length);
+
+    // Badge « achat vérifié » : même définition que la liste d'avis du
+    // tableau de bord et de l'application (service des avis), pour que les
+    // trois façades disent la même chose. Calculé à la lecture.
+    const avisVerifies = await AvisService.acheteursAvecAchat(
+      boutique.vendeurId, avis.map((a) => a.acheteurId),
+    );
 
     return {
       boutique: VitrineService._exposerBoutique(boutique, {
@@ -630,19 +628,12 @@ class VitrineService {
       throw new BadRequestError('Indiquez votre prénom et votre nom.');
     }
 
-    // L'email est obligatoire depuis que le suivi passe par un lien unique :
-    // c'est la seule adresse où l'envoyer, et sans lui le client n'a aucun
-    // moyen de revenir voir où en est sa commande. Il reçoit aussi chaque
-    // changement d'étape à cette adresse.
+    // L'email reste facultatif : l'exiger ferait abandonner des commandes
+    // pour une information dont le vendeur n'a pas besoin — il appelle.
     const emailNet = String(email || '').trim().toLowerCase();
-    if (!emailNet) {
-      throw new BadRequestError('Indiquez votre adresse email : c’est là que vous recevrez le lien de suivi de votre commande.');
-    }
-    if (!estEmailValide(emailNet)) {
-      throw new BadRequestError('Cette adresse email ne semble pas valide. Exemple : nom@exemple.com');
-    }
+    const emailValide = emailNet && estEmailValide(emailNet) ? emailNet : null;
 
-    return { nom: nomNet, prenom: prenomNet, telephone: tel, email: emailNet };
+    return { nom: nomNet, prenom: prenomNet, telephone: tel, email: emailValide };
   }
 
   /**
@@ -711,28 +702,11 @@ class VitrineService {
       origine: 'vitrine',
     });
 
-    // Le lien de suivi part aussitôt, et son échec n'annule pas la commande :
-    // elle est enregistrée, le vendeur l'a reçue. Un email qui ne part pas
-    // se rattrape — par « j'ai perdu mon lien » — une commande perdue, non.
-    let suivi = null;
-    try {
-      suivi = await VitrineService._envoyerLienCommande(commande, coordonnees, boutique);
-    } catch (err) {
-      logger.warn('vitrine:lien_suivi_non_envoye', {
-        commande: commande.referenceCommande,
-        message: err.message,
-      });
-    }
-
     return {
       reference: commande.referenceCommande,
       // Le téléphone repart dans la réponse : c'est la clé de suivi, et le
       // client a pu le saisir sous une autre forme que celle enregistrée.
       telephone: coordonnees.telephone,
-      // L'adresse où le lien vient de partir, pour le dire à l'écran plutôt
-      // que de laisser le client chercher dans quelle boîte regarder.
-      email: coordonnees.email,
-      lienSuiviEnvoye: Boolean(suivi),
       montantProduits: commande.montantProduits,
       fraisLivraison: commande.fraisLivraison,
       montantTotal: commande.montantTotal,
@@ -801,52 +775,70 @@ class VitrineService {
   }
 
   // ══════════════════════════════════════════════════════════════════
-  //  SUIVI DE COMMANDE — SANS COMPTE
+  //  SUIVI DE COMMANDE — SANS COMPTE (saambiz.com)
   // ══════════════════════════════════════════════════════════════════
+  //
+  // Le client qui n'a pas l'application suit sa commande sur saambiz.com avec
+  // son NUMÉRO DE COMMANDE et le TÉLÉPHONE donné en commandant. Les deux sont
+  // exigés pour tout : voir la commande, modifier l'adresse, le téléphone de
+  // livraison ou la note tant que la boutique ne l'a pas acceptée, l'annuler
+  // tant qu'elle n'est pas en préparation.
+  //
+  // Le numéro (`CMD-XXXX-XXXX-XXXX`, 60 bits tirés au hasard) ne se devine
+  // pas ; le téléphone vérifie que c'est bien la personne qui a commandé.
+  // Les anciens numéros (`CMD-2026-XXXXXX`) suivent la même règle.
 
-  /**
-   * Le client suit sa commande avec sa référence ET son téléphone.
-   *
-   * La référence seule ne suffit pas : elle transite par SMS et WhatsApp,
-   * elle est courte, et elle finit recopiée dans des conversations. Exiger
-   * le numéro du compte lie la consultation à la personne qui a commandé.
-   */
-  static async suivreCommande(reference, telephone) {
-    const ref = String(reference || '').trim().toUpperCase().slice(0, 40);
+  static _introuvable() {
+    return new NotFoundError('Aucune commande ne correspond à ce numéro. Vérifiez-le : il figure sur la page de confirmation de votre commande.');
+  }
+
+  /** Le téléphone de la personne qui a commandé (compte, ou coordonnées laissées sur le site). */
+  static _telephonesDuClient(commande) {
+    return [
+      commande.acheteur && commande.acheteur.telephone,
+      commande.clientTelephone,
+      // Anciennes commandes du site sans coordonnées client : le numéro de livraison.
+      commande.clientTelephone ? null : commande.numeroTelephone,
+    ].filter(Boolean);
+  }
+
+  /** La commande d'un numéro, après vérification du téléphone de celui qui l'a passée. */
+  static async _commandeDuNumero(saisie, telephone) {
     const tel = VitrineService.normaliserTelephone(telephone);
-
-    if (!ref || !VitrineService.estTelephoneValide(tel)) {
-      throw new BadRequestError('Référence ou numéro de téléphone manquant.');
+    if (!VitrineService.estTelephoneValide(tel)) {
+      throw new BadRequestError('Indiquez le numéro de téléphone utilisé pour passer la commande. Exemple : 77 123 45 67.', { code: 'TELEPHONE_REQUIS' });
     }
+    const ref = CommandeService.normaliserReference(saisie)
+      || (/^CMD-\d{4}-[0-9A-Z]{6}$/.test(String(saisie || '').trim().toUpperCase().replace(/\s+/g, ''))
+        ? String(saisie).trim().toUpperCase().replace(/\s+/g, '')
+        : null);
+    if (!ref) throw VitrineService._introuvable();
 
     const commande = await Commande.findOne({
       where: { referenceCommande: ref },
       include: [
         { model: LigneCommande, as: 'lignes' },
-        // Facultatif : une commande venue du site n'a pas d'acheteur.
         { model: Utilisateur, as: 'acheteur', attributes: ['id', 'telephone'], required: false },
       ],
     });
-
-    // Référence inconnue et téléphone qui ne correspond pas donnent la même
-    // réponse : sinon on saurait, en tâtonnant, quelles références existent.
-    // Trois sources possibles pour le numéro : le compte (commande passée
-    // dans l'application), les coordonnées du client (site), et le numéro de
-    // livraison saisi.
-    const correspond = commande && [
-      commande.acheteur && commande.acheteur.telephone,
-      commande.clientTelephone,
-      commande.numeroTelephone,
-    ].some((numero) => numero === tel);
-    if (!correspond) {
-      throw new NotFoundError('Aucune commande ne correspond à cette référence et à ce numéro.');
+    if (!commande) throw VitrineService._introuvable();
+    if (!VitrineService._telephonesDuClient(commande).includes(tel)) {
+      throw new ForbiddenError(
+        'Le numéro de téléphone entré ne correspond pas à cette commande. Indiquez celui que vous avez donné en commandant.',
+        { code: 'TELEPHONE_INCORRECT' },
+      );
     }
+    return commande;
+  }
 
+  /** Ce que le client voit de sa commande, et ce qu'il peut y faire. */
+  static async _vueCommande(commande) {
     const boutique = await Boutique.findOne({
       where: { vendeurId: commande.vendeurId },
-      attributes: ['nom', 'slug', 'logo', 'telephone', 'whatsapp'],
+      attributes: ['nom', 'slug', 'logo', 'telephone', 'whatsapp', 'vitrineActive'],
     });
-
+    // Commande passée dans l'application : elle se gère dans l'application.
+    const sansCompte = !commande.acheteurId;
     return {
       reference: commande.referenceCommande,
       statut: commande.statut,
@@ -854,71 +846,135 @@ class VitrineService {
       modeLivraison: commande.modeLivraison,
       modePaiement: commande.modePaiement,
       adresseLivraison: commande.adresseLivraison,
+      telephone: commande.numeroTelephone || commande.clientTelephone || null,
+      note: commande.note || null,
+      client: sansCompte ? { prenom: commande.clientPrenom, nom: commande.clientNom } : null,
       montantProduits: commande.montantProduits,
       fraisLivraison: commande.fraisLivraison,
       montantTotal: commande.montantTotal,
       date: commande.createdAt,
-      lignes: commande.lignes.map((l) => ({
+      misAJour: commande.updatedAt,
+      annulationMotif: commande.statut === 'annulee' ? commande.annulationMotif || null : null,
+      lignes: (commande.lignes || []).map((l) => ({
         nom: l.nomProduit,
         image: l.imageProduit,
         prixUnitaire: l.prixUnitaire,
         quantite: l.quantite,
         sousTotal: l.sousTotal,
       })),
-      boutique: boutique ? boutique.get({ plain: true }) : null,
+      boutique: boutique ? {
+        nom: boutique.nom,
+        slug: boutique.vitrineActive ? boutique.slug : null,
+        logo: boutique.logo,
+        telephone: boutique.telephone,
+        whatsapp: boutique.whatsapp,
+      } : null,
+      actions: {
+        modifier: sansCompte && commande.statut === 'en_attente',
+        annuler: sansCompte && ['en_attente', 'acceptee', 'confirmee'].includes(commande.statut)
+          && commande.statutPaiement !== 'paye',
+        raison: sansCompte ? null : "Cette commande a été passée dans l'application SaamBiz : gérez-la depuis l'application.",
+      },
     };
   }
-  // ══════════════════════════════════════════════════════════════════
-  //  LIEN DE SUIVI — commandes passées sans compte
-  // ══════════════════════════════════════════════════════════════════
 
-  /** L'adresse publique d'un lien de suivi. Tenue par LienSuiviService. */
-  static urlSuivi(jeton) {
-    return LienSuiviService.url(jeton);
+  /** GET /vitrine/suivi/:reference?telephone= — numéro de commande ET téléphone. */
+  static async suivreParNumero(saisie, telephone) {
+    const commande = await VitrineService._commandeDuNumero(saisie, telephone);
+    return VitrineService._vueCommande(commande);
+  }
+
+  /** Les actions de modification : commande passée sans compte seulement. */
+  static async _commandeModifiable(saisie, telephone) {
+    const commande = await VitrineService._commandeDuNumero(saisie, telephone);
+    if (commande.acheteurId) {
+      throw new ForbiddenError("Cette commande a été passée dans l'application SaamBiz : gérez-la depuis l'application.");
+    }
+    return commande;
   }
 
   /**
-   * Fabrique un lien pour cette commande et l'envoie au client, avec le
-   * récapitulatif. C'est le premier email qu'il reçoit, et celui qui porte
-   * son accès : s'il le perd, il en redemande un.
+   * PATCH /vitrine/suivi/:reference — adresse, téléphone de livraison, note.
+   * Seulement tant que la boutique n'a pas accepté la commande : ensuite,
+   * elle prépare sur la foi de ce qu'elle a lu.
+   *
+   * `telephoneClient` prouve que c'est la personne qui a commandé ; `telephone`
+   * est le numéro où la joindre pour la livraison. Changer ce dernier ne
+   * change pas le téléphone qui ouvre le suivi.
    */
-  static async _envoyerLienCommande(commande, coordonnees, boutique) {
-    const { jeton, expiresAt } = await LienSuiviService.creer(coordonnees.email, commande.id);
-    await CommandeService.emailClient(commande, 'recue', null, {
-      lien: LienSuiviService.url(jeton),
-      expireLe: expiresAt,
+  static async modifierParNumero(saisie, { telephoneClient, adresseLivraison, telephone, note } = {}) {
+    const commande = await VitrineService._commandeModifiable(saisie, telephoneClient);
+    if (commande.statut !== 'en_attente') {
+      throw new BadRequestError('La boutique a déjà pris en charge votre commande : contactez-la pour la modifier.');
+    }
+
+    const avant = {
+      adresseLivraison: commande.adresseLivraison,
+      numeroTelephone: commande.numeroTelephone,
+      note: commande.note,
+    };
+    const changes = {};
+    if (adresseLivraison !== undefined) {
+      const adresse = String(adresseLivraison || '').trim().slice(0, 240);
+      if (commande.modeLivraison === 'livraison' && !adresse) {
+        throw new BadRequestError('Indiquez une adresse de livraison.');
+      }
+      changes.adresseLivraison = adresse || null;
+    }
+    if (telephone !== undefined) {
+      const tel = VitrineService.normaliserTelephone(telephone);
+      if (!VitrineService.estTelephoneValide(tel)) {
+        throw new BadRequestError('Le numéro de téléphone est invalide. Exemple : 77 123 45 67.');
+      }
+      changes.numeroTelephone = tel;
+    }
+    if (note !== undefined) changes.note = String(note || '').trim().slice(0, 500) || null;
+
+    const modifies = Object.keys(changes).filter((k) => avant[k] !== changes[k]);
+    if (modifies.length === 0) return VitrineService._vueCommande(commande);
+
+    await commande.update(changes);
+
+    CommandeService._historiser({
+      commandeId: commande.id,
+      auteurRole: 'acheteur',
+      operation: 'modification',
+      statutAvant: commande.statut,
+      statutApres: commande.statut,
+      details: { origine: 'suivi_site', champs: modifies },
     });
-    return { expiresAt };
+    const quoi = modifies.map((k) => ({ adresseLivraison: "l'adresse", numeroTelephone: 'le téléphone', note: 'la note' })[k]).join(', ');
+    CommandeService._notifierUtilisateur(
+      commande.vendeurId,
+      'Commande modifiée par le client',
+      `${commande.referenceCommande} : le client a changé ${quoi}.`,
+      { data: CommandeService._donneesNotification(commande, null, 'Client', { pourVendeur: true }) },
+    ).catch((err) => logger.warn('vitrine:modification_notification', { message: err.message }));
+    CommandeService._diffuserStatut(commande);
+
+    return VitrineService._vueCommande(commande);
   }
 
-  /**
-   * « J'ai perdu mon lien » : on en renvoie un, s'il y a des commandes
-   * derrière cette adresse. Rien n'est dit à l'appelant dans le cas
-   * contraire — c'est le contrôleur qui répond la même chose aux deux.
-   */
-  static async envoyerLienSuivi(email) {
-    const adresse = String(email || '').trim().toLowerCase();
-    if (!estEmailValide(adresse)) {
-      throw new BadRequestError('Indiquez une adresse email valide.');
+  /** POST /vitrine/suivi/:reference/annuler — avant la préparation seulement. */
+  static async annulerParNumero(saisie, { telephoneClient, motif } = {}) {
+    const commande = await VitrineService._commandeModifiable(saisie, telephoneClient);
+    if (commande.statut === 'annulee') return VitrineService._vueCommande(commande);
+    if (commande.statutPaiement === 'paye') {
+      throw new BadRequestError('Cette commande est payée : contactez la boutique pour l’annuler.');
     }
-
-    if (!(await LienSuiviService.aDesCommandes(adresse))) return false;
-
-    const { jeton, expiresAt } = await LienSuiviService.creer(adresse, null);
-    try {
-      await sendLienSuiviEmail({
-        to: adresse,
-        lien: VitrineService.urlSuivi(jeton),
-        expireLe: expiresAt,
-        jours: LienSuiviService.dureeJours,
-      });
-    } catch (err) {
-      logger.warn('vitrine:renvoi_lien_suivi_echoue', { message: err.message });
-      return false;
+    if (!['en_attente', 'acceptee', 'confirmee'].includes(commande.statut)) {
+      throw new BadRequestError('Votre commande est déjà en préparation : contactez la boutique pour l’annuler.');
     }
-    return true;
+    const raison = String(motif || '').trim().slice(0, 500) || 'Annulée par le client depuis saambiz.com';
+    await CommandeService._annuler(commande, 'acheteur', 'annulee', { motif: raison });
+    const recharge = await Commande.findByPk(commande.id, { include: [{ model: LigneCommande, as: 'lignes' }] });
+    return VitrineService._vueCommande(recharge);
   }
 
+  /** Ancienne route (sites des boutiques) : même règle, numéro ET téléphone. */
+  static async suivreCommande(reference, telephone) {
+    return VitrineService.suivreParNumero(reference, telephone);
+  }
 }
 
 module.exports = VitrineService;

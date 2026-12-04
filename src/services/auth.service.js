@@ -5,9 +5,9 @@ const logger = require('../utils/logger');
 const echecIgnore = require('../utils/echecIgnore');
 
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const { randomInt } = require('crypto');
-const { jwtConfig, bcryptConfig } = require('../config/security');
+const { bcryptConfig } = require('../config/security');
+const { jetonAcces } = require('./jetonAcces');
 
 // Hash bcrypt d'une valeur arbitraire, calculé une fois au chargement du
 // module. Sert uniquement à égaliser le temps de réponse du login quand
@@ -470,6 +470,26 @@ class AuthService {
   }
 
   // ==============================
+  // LOCALISER (Portail Kodafrik)
+  // ==============================
+  static async localiserAdmin(identifiant) {
+    const brut = String(identifiant || '').trim();
+    if (!brut) return false;
+    const isEmail = /\S+@\S+\.\S+/.test(brut);
+    const utilisateur = await Utilisateur.findOne({
+      where: {
+        ...(isEmail
+          ? { email: brut.toLowerCase() }
+          : { telephone: variantesTelephone(brut) }),
+        role: 'Admin',
+        statut: 'actif',
+      },
+      attributes: ['id'],
+    });
+    return Boolean(utilisateur);
+  }
+
+  // ==============================
   // OUVERTURE DE SESSION
   // ==============================
   /**
@@ -492,16 +512,20 @@ class AuthService {
       { ...contexte, avecLigne: true },
     );
 
-    const token = jwt.sign({
-      id: utilisateur.id,
-      nom: utilisateur.nom,
-      prenom: utilisateur.prenom,
-      email: utilisateur.email,
-      role: utilisateur.role,
-      // Opaque pour l'application mobile, qui ne lit jamais le contenu du
-      // jeton — elle le stocke et le renvoie tel quel.
-      sid: ligne?.id,
-    }, jwtConfig.secret, { expiresIn: jwtConfig.expiresIn });
+    // Sans code d'accès : un administrateur doit encore le saisir (portail).
+    //
+    // `sid` désigne la session ouverte ici. Opaque pour l'application mobile,
+    // qui ne lit jamais le contenu du jeton — elle le stocke et le renvoie
+    // tel quel. Sans lui, « fermer les autres sessions » ne sait pas laquelle
+    // épargner.
+    const token = jetonAcces(utilisateur, { sid: ligne?.id });
+
+    // Chaque connexion réussie, une ligne (date, application ou navigateur) :
+    // l'activité des vendeurs dans l'administration (page « Site vitrine »).
+    // Détachée : son journal ne retarde ni n'empêche la connexion.
+    require('./sites/connexions.service')
+      .enregistrer({ utilisateurId: utilisateur.id, userAgent: contexte.userAgent, ip: contexte.ip })
+      .catch(echecIgnore('journal des connexions (utilisateur)'));
 
     // Dates de connexion : la première n'est écrite qu'une fois. Une panne
     // ici ne doit pas empêcher de se connecter.
@@ -691,15 +715,13 @@ class AuthService {
       };
     }
 
-    const newToken = jwt.sign({
-      id: utilisateur.id,
-      nom: utilisateur.nom,
-      prenom: utilisateur.prenom,
-      email: utilisateur.email,
-      role: utilisateur.role,
-      // La session continue dans la ligne qui vient d'être émise.
+    // Deux choses suivent la rotation : le code d'accès déjà vérifié, pour que
+    // l'administrateur ne le ressaisisse pas à chaque heure, et l'identité de
+    // session, qui continue dans la ligne qui vient d'être émise.
+    const newToken = jetonAcces(utilisateur, {
+      codeAcces: rotation.codeAcces === true,
       sid: rotation.ligne?.id,
-    }, jwtConfig.secret, { expiresIn: jwtConfig.expiresIn });
+    });
 
     return { success: true, token: newToken, refreshToken: rotation.token };
   }
