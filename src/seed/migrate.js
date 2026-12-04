@@ -51,6 +51,11 @@ async function migrate() {
   // indépendantes, et en bloquer une (une colonne de refresh_token, par
   // exemple) ferait échouer toutes les requêtes qui en dépendent — la
   // connexion comprise. Le fichier fautif sera retenté au prochain démarrage.
+  //
+  // Cette indépendance n'était PAS tenue : voir le `ROLLBACK` du `catch`
+  // ci-dessous, sans lequel une transaction abandonnée emportait tous les
+  // fichiers suivants. `tests/unitaires/migrationsIndependantes.test.js` la
+  // fige désormais.
   const echecs = [];
   for (const fichier of fichiers) {
     if (passees.has(fichier)) continue;
@@ -70,6 +75,27 @@ async function migrate() {
     } catch (err) {
       logger.error(`[migrate] Échec sur ${fichier}`, { message: err.message });
       echecs.push({ fichier, err });
+      // INDISPENSABLE, et pas une précaution. Les fichiers portent leur propre
+      // `BEGIN` (24 des 44) : quand l'un échoue, PostgreSQL abandonne la
+      // transaction, le `COMMIT` ne passe pas, et la connexion rendue au pool
+      // reste en « current transaction is aborted ». La boucle continuait donc
+      // sur une connexion morte, et TOUS les fichiers suivants échouaient quels
+      // qu'ils soient — ce qui contredisait l'indépendance annoncée plus haut.
+      //
+      // Mesuré avant d'écrire ceci : un échec sur `20261128_refresh_famille`
+      // emportait `20261128_statut_non_nul` et
+      // `20261204_statut_des_comptes_supprimes`. Or `server.js` démarre le
+      // serveur même quand `migrate()` lève : l'application tournait sur un
+      // schéma ancien, la révocation de famille inerte faute de colonne
+      // `famille` remplie, avec pour seule trace une ligne de journal.
+      //
+      // Le `ROLLBACK` remet la connexion d'aplomb. Il échoue sans dommage s'il
+      // n'y avait aucune transaction ouverte, d'où le `catch` vide.
+      try {
+        await sequelize.query('ROLLBACK');
+      } catch (_) {
+        /* aucune transaction à annuler : tant mieux */
+      }
     }
   }
 
