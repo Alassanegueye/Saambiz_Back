@@ -5,9 +5,14 @@
  * commentaire l'annonce : « Une migration en échec n'arrête pas les suivantes :
  * elles sont indépendantes ». **C'était faux en pratique.**
  *
- * Le mécanisme, reproduit sur une base jetable avant d'écrire ce test : 24 des
- * 44 fichiers de migration portent leur propre `BEGIN` — le commentaire de
- * `migrate()` le dit lui-même. Quand l'un échoue, PostgreSQL abandonne la
+ * Le mécanisme, reproduit sur une base jetable avant d'écrire ce test : **20**
+ * des 44 fichiers de migration ouvrent leur propre transaction par un `BEGIN;`
+ * — et non 24, qui est le compte des fichiers qui n'en ont PAS. Les deux
+ * ensembles avaient été inversés ici et dans `migrate.js`, depuis corrigé.
+ * Compté par `grep -lE '^[[:space:]]*BEGIN;' migrations/*.sql`, et vérifié
+ * qu'aucun fichier n'ouvre de transaction autrement : zéro `START TRANSACTION`,
+ * et les neuf `BEGIN` nus restants sont des corps `DO $$ … $$` de PL/pgSQL, qui
+ * ne sont pas des transactions. Quand l'un échoue, PostgreSQL abandonne la
  * transaction, le `COMMIT` ne passe pas, et la connexion rendue au pool
  * Sequelize reste dans l'état « current transaction is aborted ». La boucle
  * continue, mais sur une connexion morte : tous les fichiers suivants échouent,

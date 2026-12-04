@@ -1,5 +1,6 @@
 require('dotenv').config();
 const { Sequelize } = require('sequelize');
+const logger = require('../utils/logger');
 
 // SSL exigé par tous les PostgreSQL managés (Render, Railway, Neon…).
 // `rejectUnauthorized: false` parce que ces hébergeurs signent avec leur
@@ -40,6 +41,23 @@ const SSL_DESACTIVE = String(process.env.DB_SSL || '').trim().toLowerCase() === 
 
 const dialectOptions = {
   ssl: (SUR_HEBERGEUR && !SSL_DESACTIVE) ? { require: true, rejectUnauthorized: false } : false,
+
+  // Sans cette ligne, AUCUN `RAISE NOTICE` du schéma n'arrive jamais jusqu'ici.
+  //
+  // Sequelize émet de lui-même `SET client_min_messages TO warning` sur CHAQUE
+  // connexion qu'il ouvre (`dialects/postgres/connection-manager.js:171-173`,
+  // « warning » étant son défaut). PostgreSQL cesse donc d'envoyer les messages
+  // de niveau NOTICE : ils ne sont pas perdus en route, ils ne sont pas émis.
+  // C'est pour cela qu'une migration dont `psql` affiche bien le décompte
+  // n'affiche rien à travers le runner — et qu'aucun écouteur, où qu'il soit
+  // posé, n'aurait pu les rattraper. Mesuré : `SHOW client_min_messages`
+  // renvoie « warning » sur une connexion Sequelize, et le `RAISE NOTICE` de
+  // `20261204_statut_des_comptes_supprimes.sql` ne produit rien.
+  //
+  // `notice` rétablit l'envoi ; le tri se fait ensuite dans l'écouteur
+  // ci-dessous, pas ici, parce qu'un seuil ne sait pas distinguer un décompte
+  // de migration du bavardage de `CREATE TABLE IF NOT EXISTS`.
+  clientMinMessages: 'notice',
 };
 
 const options = {
@@ -125,6 +143,56 @@ const sequelize = urlFournie
         port: Number(process.env.DB_PORT) || 5432,
       },
     );
+
+// Les messages que le schéma envoie lui-même, jusqu'aux journaux.
+//
+// Le pilote `pg` remet ces messages par un événement `notice` sur la connexion.
+// Personne ne l'écoutait : le décompte d'une migration était juste et invisible,
+// et un diagnostic qui n'atteint jamais les journaux est pire qu'absent — il
+// laisse croire qu'on verra passer le compte.
+//
+// Pourquoi ici et non dans `migrate.js` : un écouteur ne vaut que pour les
+// connexions ouvertes APRÈS lui, et `bootstrap.js` remplit déjà le pool par son
+// `sequelize.sync()` (ligne 38) avant de réclamer `./migrate` (ligne 43). Posé
+// sur l'instance qui vient de naître, il ne peut pas manquer une connexion.
+// Vaut donc pour toute migration, passée comme future, sans rien à penser à
+// faire au moment d'en écrire une.
+sequelize.addHook('afterConnect', (connexion) => {
+  // `connexion` est le client `pg` brut. Garde-fou pour un autre dialecte, ou
+  // un client bouchonné en test, qui n'émet pas d'événements.
+  if (!connexion || typeof connexion.on !== 'function') return;
+
+  connexion.on('notice', (avis) => {
+    const texte = String(avis?.message || '').trim();
+    if (!texte) return;
+
+    const severite = String(avis?.severity || '').toUpperCase();
+    const code = String(avis?.code || '');
+
+    // LE TRI, ET SA RAISON. `clientMinMessages: 'notice'` fait aussi remonter
+    // le bavardage de PostgreSQL sur les `IF NOT EXISTS` — « relation
+    // "utilisateur" already exists, skipping ». `sequelize.sync()` en produit
+    // un par table à chaque démarrage, et chaque worker PM2 a son pool : ce
+    // serait des dizaines de lignes de bruit à chaque boot, dans lesquelles le
+    // décompte d'une migration se noierait.
+    //
+    // Le tri se fait par SQLSTATE et non sur le texte, qui est traduit selon
+    // `lc_messages`. Mesuré sur PostgreSQL 16 : un `RAISE NOTICE` porte le code
+    // `00000`, un `RAISE WARNING` le code `01000`, tandis que les « already
+    // exists, skipping » portent `42P07` (table ou index), `42701` (colonne),
+    // `42710` (autre objet). La règle retenue est donc : tout ce qui est au
+    // moins WARNING passe, et parmi les NOTICE seules celles que le schéma a
+    // écrites exprès — code `00000`.
+    const avertissement = severite !== 'NOTICE' && severite !== 'INFO' && severite !== 'LOG'
+      && severite !== 'DEBUG';
+    if (!avertissement && code !== '00000') return;
+
+    // Appel explicite et non `(x ? logger.warn : logger.info)(…)` : les méthodes
+    // de winston s'appuient sur `this`, qu'une référence détachée perd.
+    if (avertissement) logger.warn(`[pg] ${texte}`);
+    else logger.info(`[pg] ${texte}`);
+  });
+});
 
 /** Hôte et base visés, sans identifiants — pour les journaux de démarrage. */
 sequelize.cible = (() => {
