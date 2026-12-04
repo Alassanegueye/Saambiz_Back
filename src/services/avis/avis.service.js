@@ -1,8 +1,47 @@
-const { fn, col } = require('sequelize');
-const { Avis, Boutique, Utilisateur } = require('../../models');
+const { fn, col, Op } = require('sequelize');
+const { Avis, Boutique, Utilisateur, Commande } = require('../../models');
 const echecIgnore = require('../../utils/echecIgnore');
 
 class AvisService {
+  /**
+   * Parmi `acheteurIds`, ceux qui ont RÉELLEMENT acheté chez cette boutique —
+   * le socle du badge « achat vérifié ».
+   *
+   * Un achat, ici, c'est une commande LIVRÉE et non remboursée. Pourquoi ce
+   * statut précis parmi les dix : `livree` est le seul état terminal qui ne
+   * peut plus repasser à `annulee` (voir la table des transitions) — la
+   * marchandise est reçue, la vente est faite. Les états antérieurs
+   * (`payee`, `confirmee`, `en_preparation`, `prete`, `en_livraison`) peuvent
+   * encore être annulés : la vente n'est pas acquise. Et un paiement
+   * `rembourse` défait l'achat, donc il ne compte plus.
+   *
+   * CALCULÉ À LA LECTURE, jamais figé sur l'avis. Deux raisons :
+   *  - l'avis est lié au couple (acheteur, boutique), pas à une commande
+   *    précise — il n'y a pas « la » commande dont on figerait la référence ;
+   *  - un drapeau figé mentirait si la commande est remboursée APRÈS l'avis.
+   * Le coût est maîtrisé : une seule requête groupée par affichage, bornée
+   * aux auteurs de la page, et non une jointure par ligne sur la page la plus
+   * consultée du site.
+   *
+   * @returns {Promise<Set<string>>} les identifiants d'acheteurs vérifiés.
+   */
+  static async acheteursAvecAchat(vendeurId, acheteurIds) {
+    const ids = [...new Set((acheteurIds || []).filter(Boolean))];
+    if (!vendeurId || ids.length === 0) return new Set();
+    const lignes = await Commande.findAll({
+      where: {
+        vendeurId,
+        acheteurId: { [Op.in]: ids },
+        statut: 'livree',
+        statutPaiement: { [Op.ne]: 'rembourse' },
+      },
+      attributes: ['acheteurId'],
+      group: ['acheteurId'],
+      raw: true,
+    });
+    return new Set(lignes.map((l) => l.acheteurId));
+  }
+
   /**
    * Laisse (ou met à jour) l'avis d'un acheteur sur une boutique.
    * Un acheteur ne peut avoir qu'un seul avis par boutique.
@@ -84,13 +123,22 @@ class AvisService {
 
   /** Liste des avis d'une boutique + moyenne + total. */
   static async avisBoutique(boutiqueId) {
+    const boutique = await Boutique.findByPk(boutiqueId, { attributes: ['vendeurId'] });
     const avis = await Avis.findAll({
       where: { boutiqueId },
       include: [{ model: Utilisateur, as: 'acheteur', attributes: ['id', 'nom', 'prenom', 'photoProfil'] }],
       order: [['createdAt', 'DESC']],
     });
     const stats = await this.statsBoutique(boutiqueId);
-    return { ...stats, avis };
+    // Badge « achat vérifié » : ajouté à chaque avis, sans qu'aucun avis ne
+    // soit retiré. Le parcours ne change pas, on ajoute une information.
+    const verifies = await this.acheteursAvecAchat(
+      boutique?.vendeurId, avis.map((a) => a.acheteurId),
+    );
+    return {
+      ...stats,
+      avis: avis.map((a) => ({ ...a.toJSON(), achatVerifie: verifies.has(a.acheteurId) })),
+    };
   }
 
   /** Avis de l'acheteur connecté pour une boutique (pré-remplir le formulaire). */

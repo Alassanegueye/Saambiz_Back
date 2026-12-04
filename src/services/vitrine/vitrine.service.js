@@ -33,6 +33,7 @@ const { normaliserTelephone, erreurTelephone } = require('../../utils/telephone'
 const { estEmailValide } = require('../../utils/email');
 const choisirDansTable = require('../../utils/choixDansTable');
 const LienSuiviService = require('./lienSuivi.service');
+const AvisService = require('../avis/avis.service');
 const { sendLienSuiviEmail } = require('../resend.service');
 
 // Mises en page proposées au vendeur. Trois suffisent à couvrir ce que
@@ -399,6 +400,13 @@ class VitrineService {
       ? Math.round((notes.reduce((s, n) => s + n, 0) / notes.length) * 10) / 10
       : null;
 
+    // Badge « achat vérifié » : même définition que la liste d'avis du
+    // tableau de bord et de l'application (service des avis), pour que les
+    // trois façades disent la même chose. Calculé à la lecture.
+    const avisVerifies = await AvisService.acheteursAvecAchat(
+      boutique.vendeurId, avis.map((a) => a.acheteurId),
+    );
+
     // Sections du vendeur, dans son ordre, avec les produits visibles qu'il
     // y a placés. Une section vide (produits retirés, épuisés) n'apparaît pas.
     const sectionsPerso = Array.isArray(boutique.vitrineSectionsPerso) ? boutique.vitrineSectionsPerso : [];
@@ -455,6 +463,7 @@ class VitrineService {
         auteur: a.acheteur
           ? `${a.acheteur.prenom || ''} ${(a.acheteur.nom || '').charAt(0)}.`.trim()
           : 'Client',
+        achatVerifie: avisVerifies.has(a.acheteurId),
       })),
     };
   }
