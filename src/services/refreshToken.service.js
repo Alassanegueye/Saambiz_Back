@@ -21,10 +21,12 @@ const echecIgnore = require('../utils/echecIgnore');
  * Le lien de cause à effet traverse deux dépôts, il est donc introuvable pour
  * qui ne lit que celui-ci. Le voici.
  *
- * Le cas est la RÉPONSE PERDUE, banale sur un réseau sénégalais. La requête
- * de rotation arrive, le serveur consomme le jeton et répond — et la réponse
- * n'arrive jamais. Le téléphone garde donc l'ANCIEN jeton, puisqu'il n'a
- * jamais reçu le nouveau, et sa tentative suivante le présente déjà consommé.
+ * L'application publiée en 1.0.0+12 — celle qui est sur les téléphones, et
+ * qu'on ne peut pas mettre à jour — relance `/auth/refresh` AVEC LE MÊME
+ * JETON après un `receiveTimeout` : un cas où la requête EST partie et a
+ * abouti. Sur un réseau sénégalais, c'est banal. La requête arrive, le serveur
+ * consomme le jeton et répond, la réponse se perd en route, et la relance
+ * présente un jeton déjà consommé.
  *
  * Ce rejeu-là est LÉGITIME. S'il faisait tomber la famille, chaque réponse
  * perdue deviendrait une déconnexion forcée — pour tout le parc, d'un coup.
@@ -34,37 +36,56 @@ const echecIgnore = require('../utils/echecIgnore');
  * pas. La révocation de famille ne vise donc que le rejeu HORS grâce — un
  * jeton exfiltré et retenté plus tard, exactement sa cible.
  *
+ * ━━ LA PREUVE, PARCE QU'ELLE A DÉJÀ ÉTÉ LUE À L'ENVERS ━━
+ *
+ * Ce lien a été nié une fois dans ce même commentaire, sur la foi de l'état
+ * ACTUEL du dépôt mobile — où `receiveTimeout` ne figure plus. L'erreur est
+ * facile : `git log -S` signale un commit quand le NOMBRE d'occurrences
+ * change, sans dire dans quel sens. Les commandes qui tranchent, dans
+ * `Saambiz_Mobile` :
+ *
+ *   git show c721d33:lib/core/services/session_service.dart \
+ *     | grep -A6 "_vautUneRelance(DioException"
+ *
+ * `c721d33` est `chore: build 12`, soit le parc publié. Cette lecture directe
+ * rend QUATRE types, `receiveTimeout` compris. Et dans la même version,
+ * `reprendre()` enchaîne `await Future.delayed(const Duration(seconds: 2))`
+ * puis un second `dio.post('/auth/refresh')`.
+ *
+ *   git show d7777d8 -- …/session_service.dart | grep "DioExceptionType"
+ *     → des lignes « + » : d7777d8 (11 nov.) INTRODUIT les quatre types.
+ *   git show ca814b6 -- …/session_service.dart | grep "DioExceptionType"
+ *     → des lignes « - » : ca814b6 (28 nov.) retire receiveTimeout.
+ *   git merge-base --is-ancestor ca814b6 c721d33  → FAUX.
+ *
+ * Le build 12 se situe donc ENTRE l'introduction et le retrait. Le correctif
+ * mobile est postérieur au parc publié : « le client ne relance plus » est
+ * vrai des nouvelles versions, et le sera des téléphones bien plus tard.
+ *
+ * À ne pas confondre avec `rejeu_reseau.dart`, qui est un autre mécanisme :
+ * celui-là ne rejoue que les GET et HEAD, et n'est pas branché sur le Dio de
+ * session. Ce n'est pas lui qui rejoue le jeton, c'est la relance écrite en
+ * dur dans `reprendre()`.
+ *
  * ━━ D'OÙ VIENNENT CES DIX MINUTES ━━
  *
- * Attention à un raisonnement faux, qui a été écrit ici avant d'être
- * vérifié : la 1.0.0+12 ne relance PAS `/auth/refresh` automatiquement après
- * un `receiveTimeout`. Dans le dépôt mobile, `session_service.dart` ne
- * relance que sur `connectionTimeout` et `connectionError` — deux cas où la
- * requête n'est jamais partie, donc sans rejeu possible — et ce retrait est
- * antérieur au `chore: build 12`. Quant à `rejeu_reseau.dart`, il ne rejoue
- * que les GET et HEAD, et n'est pas branché sur le client de session.
+ *   60 s  `timeoutReception` du client (`lib/core/config/env.dart`) : le temps
+ *         qu'il met à APPRENDRE que sa requête a échoué
+ * +  2 s  `Future.delayed` avant la relance, dans `reprendre()`
+ * = 62 s  le rejeu arrive au plus tôt là
+ * +       marge  →  plancher de 2 minutes
  *
- * La tentative suivante n'est donc pas programmée : c'est la personne qui
- * réessaie, un 401 plus tard, ou la prochaine ouverture de l'application.
- * Rien ne la borne par le haut. Mais quelque chose la borne par le BAS, et
- * c'est de là que vient le plancher : le client met `timeoutReception`, soit
- * 60 secondes (`lib/core/config/env.dart`), à seulement APPRENDRE que sa
- * requête a échoué. Un délai de grâce inférieur à 60 secondes serait expiré
- * avant que le téléphone sache qu'il doit réessayer — structurellement
- * incapable de couvrir le cas pour lequel il existe.
- *
- *   plancher = 60 s (le client apprend son échec) + marge  →  2 minutes
- *   valeur retenue = 10 minutes, qui couvre en plus l'application fermée
- *   pendant la réponse et rouverte un peu plus tard.
+ * Valeur retenue : 10 minutes, qui couvre en plus l'application fermée
+ * pendant la réponse et rouverte un peu plus tard, et la personne qui
+ * réessaie elle-même — ce rejeu-là n'est borné par rien.
  *
  * Au-delà, la famille tombe et la personne retape son mot de passe : c'est le
  * comportement d'avant, donc pas une régression — mais ce n'est pas
  * rattrapable, d'où la marge.
  *
  * `rejeuJetonRenouvellement.test.js` fige tout ceci, section « le parc déjà
- * installé » : le plancher de 2 minutes, et deux relances jouées à 62 s — le
- * rejeu le plus tôt possible. Un délai ramené à une minute fait tomber ces
- * trois tests.
+ * installé » : le plancher de 2 minutes, et deux relances jouées à 62 s. Un
+ * délai ramené à une minute fait tomber ces trois tests.
  */
 const DELAI_GRACE_MS = 10 * 60 * 1000;
 

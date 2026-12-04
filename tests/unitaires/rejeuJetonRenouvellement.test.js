@@ -284,47 +284,37 @@ describe('le délai de grâce reste en place', () => {
 /**
  * Ces tests existent pour qu'on ne raccourcisse pas `DELAI_GRACE_MS`.
  *
- * ── CE QUI REJOUE LE MÊME JETON, EXACTEMENT ──
+ * ── CE QUI REJOUE LE MÊME JETON, ET LA PREUVE ──
  *
- * Une version antérieure de ce commentaire disait que la 1.0.0+12 relance
- * `/auth/refresh` automatiquement après un `receiveTimeout`. C'EST FAUX, et
- * la vérification dans le dépôt mobile le montre :
+ * L'application publiée en 1.0.0+12 relance `/auth/refresh` AVEC LE MÊME
+ * JETON après un `receiveTimeout` : la requête est partie, le serveur l'a
+ * traitée, et seule la réponse s'est perdue. Le rejeu est donc légitime.
  *
- *   - `session_service.dart` ne relance que sur `connectionTimeout` et
- *     `connectionError` — `receiveTimeout` en a été explicitement retiré.
- *     Dans ces deux cas la requête n'est jamais partie : le serveur n'a pas
- *     consommé le jeton, il n'y a aucun rejeu. Ce retrait est daté du
- *     11 novembre, et `chore: build 12` du 24 : il est DANS le parc publié.
- *   - `rejeu_reseau.dart` ne rejoue que les GET et HEAD. `/auth/refresh` est
- *     un POST. Et `construireClientSession` fabrique un Dio nu : cet
- *     intercepteur n'est même pas branché sur le client de session.
+ * Ce lien a été nié une fois ici même, sur la foi de l'état ACTUEL du dépôt
+ * mobile — où `receiveTimeout` ne figure plus. Le piège : `git log -S`
+ * signale un commit quand le NOMBRE d'occurrences change, sans dire dans
+ * quel sens. Ce qui tranche, dans `Saambiz_Mobile` :
  *
- * Aucun rejeu automatique du même jeton n'existe donc dans la 1.0.0+12.
+ *   git show c721d33:lib/core/services/session_service.dart \
+ *     | grep -A6 "_vautUneRelance(DioException"
  *
- * Ce qui reste, et qui est le vrai cas, c'est la RÉPONSE PERDUE : le serveur
- * reçoit la rotation, consomme le jeton, répond — et la réponse n'arrive
- * jamais. Le client garde alors l'ANCIEN jeton, puisqu'il n'a jamais reçu le
- * nouveau. La tentative suivante le présente donc déjà consommé. Cette
- * tentative suivante n'est pas programmée : c'est l'utilisateur qui réessaie,
- * un 401 plus tard, ou la prochaine ouverture de l'application. Elle n'est
- * bornée par rien.
+ * `c721d33` est `chore: build 12`, le parc publié : la lecture rend QUATRE
+ * types, `receiveTimeout` compris. `d7777d8` (11 nov.) les INTRODUIT,
+ * `ca814b6` (28 nov.) retire `receiveTimeout`, et
+ * `git merge-base --is-ancestor ca814b6 c721d33` est FAUX : le build 12 est
+ * entre les deux. Le correctif mobile est postérieur au parc.
  *
  * ── D'OÙ VIENT LE PLANCHER ──
  *
- * Le délai ne se dérive donc pas d'une relance automatique : il n'y en a pas.
- * Il se dérive de ce que la tentative suivante ne peut pas arriver plus tôt
- * que la fin de celle qui a échoué — et le client met `timeoutReception`,
- * soit 60 secondes (`lib/core/config/env.dart`), à seulement APPRENDRE son
- * échec. Un délai sous 60 secondes est donc structurellement incapable de
- * couvrir le scénario pour lequel il existe : il serait expiré avant que le
- * téléphone sache qu'il doit réessayer.
- *
- * Plancher = 60 s (le client apprend son échec) + marge = 2 minutes.
+ *   60 s  `timeoutReception` (`lib/core/config/env.dart`) : le temps que le
+ *         client met à apprendre son échec
+ * +  2 s  `Future.delayed` avant la relance, dans `reprendre()`
+ * = 62 s  le rejeu arrive au plus tôt là — d'où les tests ci-dessous
+ * +       marge  →  plancher de 2 minutes
  *
  * La valeur retenue, 10 minutes, couvre en plus l'application fermée pendant
- * la réponse et rouverte un peu plus tard. Au-delà, la famille tombe et la
- * personne retape son mot de passe : c'est le comportement d'avant, donc pas
- * une régression — mais ce n'est pas rattrapable, d'où la marge.
+ * la réponse et rouverte plus tard, et la personne qui réessaie elle-même :
+ * ce rejeu-là n'est borné par rien.
  */
 describe('le parc déjà installé rejoue le même jeton après une réponse perdue', () => {
   test('une relance deux secondes après la rotation RÉUSSIT', async () => {
@@ -350,10 +340,10 @@ describe('le parc déjà installé rejoue le même jeton après une réponse per
   // ── LE SCÉNARIO RÉEL, AU PLUS TÔT ──────────────────────────────────────
   //
   // Les deux tests ci-dessus jouent une relance deux secondes après la
-  // rotation. C'est un double appui, pas le cas qui nous occupe : une réponse
-  // perdue ne se découvre qu'au bout de `timeoutReception`, 60 secondes. Le
-  // rejeu le PLUS TÔT possible arrive donc à 60 s + le temps que la personne
-  // réappuie, soit 62 secondes ici.
+  // ROTATION. Ce n'est pas le scénario du parc : la relance automatique part
+  // deux secondes après l'ÉCHEC, et cet échec est un `receiveTimeout` qui met
+  // 60 secondes à se déclarer. Le rejeu arrive donc à 62 secondes de la
+  // rotation, pas à deux.
   //
   // Ces deux tests-ci sont ceux qui mordent : un délai de grâce ramené à une
   // minute les fait tomber, alors qu'il passait les tests à deux secondes.
@@ -418,10 +408,11 @@ describe('le parc déjà installé rejoue le même jeton après une réponse per
   });
 
   test('le délai couvre au moins le temps que le client met à apprendre son échec', () => {
-    // La dérivation est écrite en tête de ce bloc. En un chiffre : le client
-    // attend `timeoutReception` = 60 s avant de savoir que sa requête a
-    // échoué, donc sa tentative suivante ne peut pas arriver avant. Un délai
-    // de grâce inférieur serait expiré avant le rejeu qu'il doit absorber.
+    // La dérivation est écrite en tête de ce bloc. En un chiffre : 60 s de
+    // `timeoutReception` avant que le client sache que sa requête a échoué,
+    // plus les 2 s de `Future.delayed` avant sa relance, soit 62 s au plus
+    // tôt. Un délai de grâce inférieur serait expiré avant le rejeu qu'il
+    // existe pour absorber.
     //
     // Le plancher précédent valait exactement 60 s, ce qui laissait passer
     // une valeur expirant à l'instant même où le téléphone découvre l'échec.
