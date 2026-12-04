@@ -282,20 +282,51 @@ describe('le délai de grâce reste en place', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Ces deux tests existent pour qu'on ne raccourcisse pas `DELAI_GRACE_MS`.
+ * Ces tests existent pour qu'on ne raccourcisse pas `DELAI_GRACE_MS`.
  *
- * L'application publiée en 1.0.0+12 relance `/auth/refresh` AVEC LE MÊME
- * JETON après certains échecs réseau, dont `receiveTimeout` : un cas où la
- * requête est partie et a abouti. La réponse se perd, la relance arrive deux
- * secondes plus tard avec un jeton déjà consommé. Ce rejeu est LÉGITIME, et
- * s'il faisait tomber la famille, chaque réponse perdue déconnecterait
- * l'utilisateur.
+ * ── CE QUI REJOUE LE MÊME JETON, EXACTEMENT ──
  *
- * Le client a été corrigé depuis. C'est le piège : « plus personne ne
- * relance » sera vrai des nouvelles versions bien avant de l'être des
- * téléphones. Tant que la 1.0.0+12 circule, ce délai la porte.
+ * Une version antérieure de ce commentaire disait que la 1.0.0+12 relance
+ * `/auth/refresh` automatiquement après un `receiveTimeout`. C'EST FAUX, et
+ * la vérification dans le dépôt mobile le montre :
+ *
+ *   - `session_service.dart` ne relance que sur `connectionTimeout` et
+ *     `connectionError` — `receiveTimeout` en a été explicitement retiré.
+ *     Dans ces deux cas la requête n'est jamais partie : le serveur n'a pas
+ *     consommé le jeton, il n'y a aucun rejeu. Ce retrait est daté du
+ *     11 novembre, et `chore: build 12` du 24 : il est DANS le parc publié.
+ *   - `rejeu_reseau.dart` ne rejoue que les GET et HEAD. `/auth/refresh` est
+ *     un POST. Et `construireClientSession` fabrique un Dio nu : cet
+ *     intercepteur n'est même pas branché sur le client de session.
+ *
+ * Aucun rejeu automatique du même jeton n'existe donc dans la 1.0.0+12.
+ *
+ * Ce qui reste, et qui est le vrai cas, c'est la RÉPONSE PERDUE : le serveur
+ * reçoit la rotation, consomme le jeton, répond — et la réponse n'arrive
+ * jamais. Le client garde alors l'ANCIEN jeton, puisqu'il n'a jamais reçu le
+ * nouveau. La tentative suivante le présente donc déjà consommé. Cette
+ * tentative suivante n'est pas programmée : c'est l'utilisateur qui réessaie,
+ * un 401 plus tard, ou la prochaine ouverture de l'application. Elle n'est
+ * bornée par rien.
+ *
+ * ── D'OÙ VIENT LE PLANCHER ──
+ *
+ * Le délai ne se dérive donc pas d'une relance automatique : il n'y en a pas.
+ * Il se dérive de ce que la tentative suivante ne peut pas arriver plus tôt
+ * que la fin de celle qui a échoué — et le client met `timeoutReception`,
+ * soit 60 secondes (`lib/core/config/env.dart`), à seulement APPRENDRE son
+ * échec. Un délai sous 60 secondes est donc structurellement incapable de
+ * couvrir le scénario pour lequel il existe : il serait expiré avant que le
+ * téléphone sache qu'il doit réessayer.
+ *
+ * Plancher = 60 s (le client apprend son échec) + marge = 2 minutes.
+ *
+ * La valeur retenue, 10 minutes, couvre en plus l'application fermée pendant
+ * la réponse et rouverte un peu plus tard. Au-delà, la famille tombe et la
+ * personne retape son mot de passe : c'est le comportement d'avant, donc pas
+ * une régression — mais ce n'est pas rattrapable, d'où la marge.
  */
-describe('le parc déjà installé relance avec le même jeton', () => {
+describe('le parc déjà installé rejoue le même jeton après une réponse perdue', () => {
   test('une relance deux secondes après la rotation RÉUSSIT', async () => {
     const consomme = ligne({
       revokedAt: new Date(Date.now() - 2000),
@@ -314,6 +345,54 @@ describe('le parc déjà installé relance avec le même jeton', () => {
     expect(r.valide).toBe(true);
     expect(r.token).toBeTruthy();
     expect(r.rejeu).toBeUndefined();
+  });
+
+  // ── LE SCÉNARIO RÉEL, AU PLUS TÔT ──────────────────────────────────────
+  //
+  // Les deux tests ci-dessus jouent une relance deux secondes après la
+  // rotation. C'est un double appui, pas le cas qui nous occupe : une réponse
+  // perdue ne se découvre qu'au bout de `timeoutReception`, 60 secondes. Le
+  // rejeu le PLUS TÔT possible arrive donc à 60 s + le temps que la personne
+  // réappuie, soit 62 secondes ici.
+  //
+  // Ces deux tests-ci sont ceux qui mordent : un délai de grâce ramené à une
+  // minute les fait tomber, alors qu'il passait les tests à deux secondes.
+
+  test('une relance 62 secondes après la rotation RÉUSSIT encore', async () => {
+    const consomme = ligne({
+      revokedAt: new Date(Date.now() - 62 * 1000),
+      rotatedAt: new Date(Date.now() - 62 * 1000),
+      remplacePar: 'R2',
+    });
+    RefreshToken.findOne.mockResolvedValue(consomme);
+    RefreshToken.findByPk.mockResolvedValue({ id: 'R2', revokedAt: null, rotatedAt: null });
+    RefreshToken.create.mockResolvedValue({ id: 'R3', famille: 'F1' });
+
+    const r = await RefreshTokenService.faireTourner(jetonPour(), {
+      userAgent: 'Dart/3.5 (dart:io)',
+    });
+
+    expect(r.valide).toBe(true);
+    expect(r.token).toBeTruthy();
+    expect(r.rejeu).toBeUndefined();
+  });
+
+  test('et à 62 secondes elle ne fait pas tomber la famille non plus', async () => {
+    const consomme = ligne({
+      revokedAt: new Date(Date.now() - 62 * 1000),
+      rotatedAt: new Date(Date.now() - 62 * 1000),
+      remplacePar: 'R2',
+    });
+    RefreshToken.findOne.mockResolvedValue(consomme);
+    RefreshToken.findByPk.mockResolvedValue({ id: 'R2', revokedAt: null, rotatedAt: null });
+    RefreshToken.create.mockResolvedValue({ id: 'R3', famille: 'F1' });
+
+    await RefreshTokenService.faireTourner(jetonPour());
+
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      'refresh_rejeu_detecte',
+      expect.anything(),
+    );
   });
 
   test('et elle ne fait PAS tomber la famille', async () => {
@@ -338,13 +417,17 @@ describe('le parc déjà installé relance avec le même jeton', () => {
     );
   });
 
-  test('le délai laisse largement la place à une relance réseau', () => {
-    // Le client attend deux secondes avant de relancer. Dix minutes laissent
-    // aussi la place à une application fermée pendant la réponse et rouverte
-    // plus tard. Un seuil sous la minute serait trop juste pour le premier
-    // cas, et hors sujet pour le second.
+  test('le délai couvre au moins le temps que le client met à apprendre son échec', () => {
+    // La dérivation est écrite en tête de ce bloc. En un chiffre : le client
+    // attend `timeoutReception` = 60 s avant de savoir que sa requête a
+    // échoué, donc sa tentative suivante ne peut pas arriver avant. Un délai
+    // de grâce inférieur serait expiré avant le rejeu qu'il doit absorber.
+    //
+    // Le plancher précédent valait exactement 60 s, ce qui laissait passer
+    // une valeur expirant à l'instant même où le téléphone découvre l'échec.
+    // 2 minutes, c'est ce plancher plus une marge.
     const { DELAI_GRACE_MS } = RefreshTokenService;
-    expect(DELAI_GRACE_MS).toBeGreaterThanOrEqual(60 * 1000);
+    expect(DELAI_GRACE_MS).toBeGreaterThanOrEqual(2 * 60 * 1000);
   });
 });
 

@@ -21,31 +21,50 @@ const echecIgnore = require('../utils/echecIgnore');
  * Le lien de cause à effet traverse deux dépôts, il est donc introuvable pour
  * qui ne lit que celui-ci. Le voici.
  *
- * L'application publiée en 1.0.0+12 — celle qui est sur les téléphones, et
- * qu'on ne peut pas mettre à jour — relance `/auth/refresh` AVEC LE MÊME
- * JETON après certains échecs réseau, dont `receiveTimeout` : un cas où la
- * requête EST partie et a abouti. Sur un réseau sénégalais c'est banal. La
- * première requête arrive, le serveur consomme le jeton et répond, la réponse
- * se perd en route, et la relance présente deux secondes plus tard un jeton
- * déjà consommé.
+ * Le cas est la RÉPONSE PERDUE, banale sur un réseau sénégalais. La requête
+ * de rotation arrive, le serveur consomme le jeton et répond — et la réponse
+ * n'arrive jamais. Le téléphone garde donc l'ANCIEN jeton, puisqu'il n'a
+ * jamais reçu le nouveau, et sa tentative suivante le présente déjà consommé.
  *
  * Ce rejeu-là est LÉGITIME. S'il faisait tomber la famille, chaque réponse
  * perdue deviendrait une déconnexion forcée — pour tout le parc, d'un coup.
  *
  * Ce qui l'évite est l'ORDRE des contrôles dans `faireTourner` : la grâce est
  * évaluée D'ABORD, et `_rejeuDetecte` ne s'exécute que si elle ne s'applique
- * pas. Une relance qui arrive quelques secondes après la rotation tombe très
- * à l'intérieur de ces dix minutes : elle réussit, l'utilisateur ne voit
- * rien. La révocation de famille ne vise donc que le rejeu HORS grâce — un
+ * pas. La révocation de famille ne vise donc que le rejeu HORS grâce — un
  * jeton exfiltré et retenté plus tard, exactement sa cible.
  *
- * Le client a été corrigé depuis (il ne relance plus sur `receiveTimeout`),
- * et c'est précisément le piège : « plus personne ne relance » sera vrai des
- * nouvelles versions bien avant de l'être du parc. Tant que des téléphones
- * portent la 1.0.0+12, raccourcir ce délai les déconnecte.
+ * ━━ D'OÙ VIENNENT CES DIX MINUTES ━━
  *
- * `rejeuJetonRenouvellement.test.js` fige ce lien, section « le parc déjà
- * installé ».
+ * Attention à un raisonnement faux, qui a été écrit ici avant d'être
+ * vérifié : la 1.0.0+12 ne relance PAS `/auth/refresh` automatiquement après
+ * un `receiveTimeout`. Dans le dépôt mobile, `session_service.dart` ne
+ * relance que sur `connectionTimeout` et `connectionError` — deux cas où la
+ * requête n'est jamais partie, donc sans rejeu possible — et ce retrait est
+ * antérieur au `chore: build 12`. Quant à `rejeu_reseau.dart`, il ne rejoue
+ * que les GET et HEAD, et n'est pas branché sur le client de session.
+ *
+ * La tentative suivante n'est donc pas programmée : c'est la personne qui
+ * réessaie, un 401 plus tard, ou la prochaine ouverture de l'application.
+ * Rien ne la borne par le haut. Mais quelque chose la borne par le BAS, et
+ * c'est de là que vient le plancher : le client met `timeoutReception`, soit
+ * 60 secondes (`lib/core/config/env.dart`), à seulement APPRENDRE que sa
+ * requête a échoué. Un délai de grâce inférieur à 60 secondes serait expiré
+ * avant que le téléphone sache qu'il doit réessayer — structurellement
+ * incapable de couvrir le cas pour lequel il existe.
+ *
+ *   plancher = 60 s (le client apprend son échec) + marge  →  2 minutes
+ *   valeur retenue = 10 minutes, qui couvre en plus l'application fermée
+ *   pendant la réponse et rouverte un peu plus tard.
+ *
+ * Au-delà, la famille tombe et la personne retape son mot de passe : c'est le
+ * comportement d'avant, donc pas une régression — mais ce n'est pas
+ * rattrapable, d'où la marge.
+ *
+ * `rejeuJetonRenouvellement.test.js` fige tout ceci, section « le parc déjà
+ * installé » : le plancher de 2 minutes, et deux relances jouées à 62 s — le
+ * rejeu le plus tôt possible. Un délai ramené à une minute fait tomber ces
+ * trois tests.
  */
 const DELAI_GRACE_MS = 10 * 60 * 1000;
 
