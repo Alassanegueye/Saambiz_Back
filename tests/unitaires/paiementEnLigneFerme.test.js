@@ -123,6 +123,82 @@ describe('Le vendeur confirme avoir été payé', () => {
   });
 });
 
+describe('Le suivi avance avec le paiement', () => {
+  // CE QUE CES TESTS EMPÊCHENT DE REVENIR.
+  //
+  // Confirmer un paiement ne déplaçait QUE `statutPaiement`. La commande
+  // CMD-B1BX-GZVM-Z4YD affichait donc, le même jour et sur le même écran :
+  //   « Paiement : Wave ou Orange Money · Payée »
+  //   « Étape 2 sur 7 — Acceptée · Prochaine étape : Payée »
+  //   « Le client doit payer. Vous serez notifié dès que c'est fait. »
+  // Et elle y serait restée indéfiniment : rien d'autre ne pose « payee »,
+  // puisque la passerelle qui le ferait n'est pas branchée.
+  //
+  // Les tests existants ci-dessus ne voyaient rien, parce qu'ils vérifiaient
+  // seulement que l'appel ABOUTIT, jamais dans quel état il laisse la commande.
+
+  test('une commande « en ligne » acceptée passe à « payee »', async () => {
+    const c = commande('en_ligne');
+    mockFindByPk.mockResolvedValue(c);
+
+    const resultat = await CommandeService.confirmerPaiementVendeur('cmd-1', 'vendeur-1');
+
+    expect(resultat.statutPaiement).toBe('paye');
+    expect(resultat.statut).toBe('payee');
+  });
+
+  test('une commande « à la réception » garde son statut', async () => {
+    // Son suivi ne comporte pas d'étape « Payée » : l'y pousser la sortirait
+    // de sa propre frise, et le suivi n'afficherait plus aucune étape.
+    const c = commande('a_la_livraison');
+    mockFindByPk.mockResolvedValue(c);
+
+    const resultat = await CommandeService.confirmerPaiementVendeur('cmd-1', 'vendeur-1');
+
+    expect(resultat.statutPaiement).toBe('paye');
+    expect(resultat.statut).toBe('acceptee');
+  });
+
+  test('une commande déjà en préparation ne RECULE pas à « payee »', async () => {
+    // Le vendeur peut constater le paiement après avoir commencé à préparer.
+    const c = { ...commande('en_ligne'), statut: 'en_preparation' };
+    mockFindByPk.mockResolvedValue(c);
+
+    const resultat = await CommandeService.confirmerPaiementVendeur('cmd-1', 'vendeur-1');
+
+    expect(resultat.statutPaiement).toBe('paye');
+    expect(resultat.statut).toBe('en_preparation');
+  });
+
+  test('une commande déjà payée n’est pas retouchée', async () => {
+    const c = { ...commande('en_ligne'), statutPaiement: 'paye', statut: 'en_livraison' };
+    mockFindByPk.mockResolvedValue(c);
+
+    const resultat = await CommandeService.confirmerPaiementVendeur('cmd-1', 'vendeur-1');
+
+    expect(resultat.statut).toBe('en_livraison');
+    expect(c.save).not.toHaveBeenCalled();
+  });
+
+  test('l’historique consigne le nouveau statut, et non l’ancien', async () => {
+    // Sinon l'enquête sur une commande litigieuse lirait « acceptée » là où la
+    // commande est passée à « payée ».
+    const { HistoriqueCommande } = require('../../src/models');
+    const c = commande('en_ligne');
+    mockFindByPk.mockResolvedValue(c);
+
+    await CommandeService.confirmerPaiementVendeur('cmd-1', 'vendeur-1');
+
+    expect(HistoriqueCommande.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: 'paiement',
+        statutApres: 'payee',
+        paiementApres: 'paye',
+      }),
+    );
+  });
+});
+
 describe('Le message d’acceptation envoyé au client', () => {
   test('ne renvoie plus vers un écran de paiement qui n’aboutit pas', async () => {
     // Il disait : « Ouvrez Mes commandes pour la payer par Wave ou Orange

@@ -886,6 +886,35 @@ class CommandeService {
       if (verrouillee.statutPaiement === 'paye') return verrouillee;
 
       verrouillee.statutPaiement = 'paye';
+
+      // ── ET LE SUIVI AVANCE AVEC LUI. ──
+      //
+      // Sans ces deux lignes, confirmer un paiement ne déplaçait QUE
+      // `statutPaiement`. La commande affichait alors, en même temps :
+      //   « Paiement : Wave ou Orange Money · Payée »
+      //   « Étape 2 sur 7 — Acceptée · Prochaine étape : Payée »
+      //   « Le client doit payer. Vous serez notifié dès que c'est fait. »
+      // — alors que le vendeur venait lui-même de constater le paiement.
+      // Et elle y restait indéfiniment : rien d'autre ne pose `payee`, puisque
+      // la passerelle qui le ferait (`marquerCommandePayee`) n'est pas branchée.
+      //
+      // C'est bien ici que manquait le geste : `marquerCommandePayee` fait la
+      // même chose à sa ligne 513. Les deux chemins mènent au même état, l'un
+      // par la passerelle, l'autre à la main.
+      //
+      // SEULEMENT POUR « en_ligne » : le suivi d'une commande réglée à la
+      // réception ne comporte pas d'étape « Payée » (voir
+      // `etapesSuiviCommande` côté mobile, qui ne l'ajoute que pour
+      // `modePaiement === 'en_ligne'`). L'y pousser sortirait la commande de
+      // sa propre frise, et le suivi n'afficherait plus aucune étape.
+      //
+      // `acceptee` est le seul statut possible ici : `en_attente` est refusé
+      // plus haut, et les statuts suivants (`en_preparation`…) sont déjà
+      // au-delà de « Payée » — les y ramener ferait reculer la commande.
+      if (verrouillee.modePaiement === 'en_ligne' && verrouillee.statut === 'acceptee') {
+        verrouillee.statut = 'payee';
+      }
+
       await verrouillee.save({ transaction: t });
       CommandeService._historiser({
         commandeId: verrouillee.id,
