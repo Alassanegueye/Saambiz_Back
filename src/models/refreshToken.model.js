@@ -86,11 +86,42 @@ const RefreshToken = sequelize.define('RefreshToken', {
   freezeTableName: true,
   timestamps: true,
   underscored: true,
+  // ── AUCUN INDEX SUR `famille` ICI. CE N'EST PAS UN OUBLI. ──
+  //
+  // Il y en avait un, et il a coupé la production pendant 43 heures.
+  //
+  // CE QUI SE PASSE. `bootstrap.js` appelle `sequelize.sync({ force: false })`
+  // (ligne 38) AVANT `migrate()` (ligne 43). Sur une base qui existe déjà,
+  // `sync` ne touche pas aux colonnes — mais il réconcilie les INDEX : il lit
+  // ceux de la table et crée ceux qui manquent. Il lançait donc
+  // `CREATE INDEX … ON refresh_token (famille)` alors que la colonne n'arrive
+  // qu'à l'étape suivante, par `20261128_refresh_famille.sql`.
+  //
+  // PostgreSQL répond « column "famille" does not exist », `sync` lève,
+  // `bootstrap` sort en 1, et le `command` du compose
+  // (`node src/seed/bootstrap.js && node src/server.js`) court-circuite : le
+  // serveur ne démarre JAMAIS. Le conteneur redémarre en boucle, Nginx rend
+  // 502 sur toute l'API, et chaque redéploiement échoue à l'identique.
+  // Journal de production du 2026-12-06, répété toutes les quelques secondes :
+  //
+  //   [bootstrap] Connexion DB OK
+  //   [bootstrap] Échec de la préparation de la base column "famille" does not exist
+  //
+  // POURQUOI L'INDEX N'EST PAS PERDU POUR AUTANT. C'est la migration qui le
+  // crée, par `CREATE INDEX IF NOT EXISTS refresh_token_famille_idx`. Les deux
+  // chemins sont couverts : sur une base neuve, `sync` crée la table avec la
+  // colonne `famille` (elle est dans les attributs ci-dessus) puis la migration
+  // pose l'index ; sur une base existante, la migration ajoute la colonne PUIS
+  // l'index. Dans les deux cas l'index existe à l'arrivée.
+  //
+  // LA RÈGLE À RETENIR, qui vaut pour toute colonne future : une colonne
+  // ajoutée par migration ne doit JAMAIS être déclarée dans `indexes` ici,
+  // tant que `sync` passe avant `migrate`. L'attribut, oui — Sequelize a
+  // besoin de le connaître pour lire et écrire. L'index, non.
   indexes: [
     { fields: ['token_hash'] },      // recherche à chaque rafraîchissement
     { fields: ['utilisateur_id'] },  // plafond de sessions et révocation en masse
     { fields: ['expires_at'] },      // purge par le cron
-    { fields: ['famille'] },         // révocation d'une famille sur rejeu détecté
   ],
 });
 
