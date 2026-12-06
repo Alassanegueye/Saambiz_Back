@@ -6,6 +6,7 @@ const upload = require('../middlewares/upload.middleware');
 const authMiddleware = require('../middlewares/auth.middleware');
 const checkActiveUser = require('../middlewares/checkActiveUser.middleware');
 const validate = require('../middlewares/validate.middleware');
+const portailSeul = require('../middlewares/portailSeul.middleware');
 const {
   registerSchema,
   loginSchema,
@@ -164,7 +165,14 @@ router.post(
 );
 
 router.post('/login', limiteConnexion, validate(loginSchema), authController.login);
-router.post('/localiser', limiteConnexion, authController.localiser);
+
+// `/localiser` dit si une adresse correspond à un compte Admin, sans
+// authentification : réservé au proxy du portail KODAFRIK, qui en a besoin pour
+// ne pas verrouiller des comptes en présentant les identifiants aux trois API.
+// `portailSeul` explique en détail pourquoi, et pourquoi il refuse en 404.
+// La limite de débit reste AVANT la garde : un inconnu qui pilonne la route
+// doit être freiné, même si la réponse qu'il reçoit est un 404.
+router.post('/localiser', limiteConnexion, portailSeul, authController.localiser);
 
 /**
  * @swagger
