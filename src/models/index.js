@@ -27,6 +27,7 @@ const ProduitImage = require('./produitImage.model');
 const DemandeRetour = require('./demandeRetour.model');
 const AuditLog = require('./auditLog.model');
 const HistoriqueCommande = require('./historiqueCommande.model');
+const Facture = require('./facture.model');
 const Avis = require('./avis.model');
 const PreferenceClient = require('./preferenceClient.model');
 const BoutiqueCategorie = require('./boutiqueCategorie.model');
@@ -159,6 +160,13 @@ DemandeRetour.belongsTo(Utilisateur, { foreignKey: 'acheteurId', as: 'acheteur' 
 Commande.hasMany(HistoriqueCommande, { foreignKey: 'commandeId', as: 'historique' });
 HistoriqueCommande.belongsTo(Commande, { foreignKey: 'commandeId', as: 'commande' });
 
+// Une commande, au plus une facture. `hasOne` et non `hasMany` : l'unicité
+// est portée par la colonne, cette association ne fait que la refléter.
+Commande.hasOne(Facture, { foreignKey: 'commandeId', as: 'facture' });
+Facture.belongsTo(Commande, { foreignKey: 'commandeId', as: 'commande' });
+// Un avoir pointe la facture qu'il contre-passe. Même table, lien sur elle-même.
+Facture.belongsTo(Facture, { foreignKey: 'avoirDeId', as: 'factureAnnulee' });
+
 Utilisateur.hasMany(AuditLog, { foreignKey: 'adminId', as: 'auditLogs' });
 AuditLog.belongsTo(Utilisateur, { foreignKey: 'adminId', as: 'admin' });
 
@@ -194,4 +202,5 @@ module.exports = {
   Menu, Permission,
   ProduitImage, DemandeRetour, AuditLog, HistoriqueCommande, Avis, PreferenceClient,
   VerificationEmail, BoutiqueCategorie, LienSuivi,
+  Facture,
 };

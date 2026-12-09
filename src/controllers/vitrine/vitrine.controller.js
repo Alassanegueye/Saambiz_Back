@@ -83,6 +83,11 @@ exports.suivreParNumero = asyncHandler(async (req, res) => {
   return ok(res, data, 'Commande retrouvée.');
 });
 
+exports.factureParNumero = asyncHandler(async (req, res) => {
+  const facture = await VitrineService.factureParNumero(req.params.reference, req.query.telephone);
+  return ok(res, { facture }, 'Facture disponible.');
+});
+
 exports.modifierParNumero = asyncHandler(async (req, res) => {
   const { telephoneClient, adresseLivraison, telephone, note } = req.body || {};
   const data = await VitrineService.modifierParNumero(req.params.reference, { telephoneClient, adresseLivraison, telephone, note });

@@ -27,6 +27,7 @@ const {
 } = require('../../models');
 const NotificationService = require('../notifications/notification.service');
 const CommandeService = require('../commandes/commande.service');
+const FactureService = require('../facture/facture.service');
 const AvisService = require('../avis/avis.service');
 const { BadRequestError, ForbiddenError, NotFoundError } = require('../../errors/AppError');
 const logger = require('../../utils/logger');
@@ -882,6 +883,22 @@ class VitrineService {
   static async suivreParNumero(saisie, telephone) {
     const commande = await VitrineService._commandeDuNumero(saisie, telephone);
     return VitrineService._vueCommande(commande);
+  }
+
+  /**
+   * GET /vitrine/suivi/:reference/facture?telephone= — la pièce d'une commande
+   * passée sans compte.
+   *
+   * Même porte que le suivi : référence ET téléphone, vérifiés par
+   * `_commandeDuNumero`, avec le même plafond d'appels. Le client sans compte
+   * a droit à sa facture comme celui qui en a un ; ce qu'il n'a pas, c'est un
+   * jeton d'authentification, et la paire référence+téléphone en tient lieu.
+   */
+  static async factureParNumero(saisie, telephone) {
+    const commande = await VitrineService._commandeDuNumero(saisie, telephone);
+    // `accesVitrine` dit au service de facturation que cette commande-ci a
+    // déjà été prouvée. Il ne porte pas d'identité : il ne vaut que pour elle.
+    return FactureService.pourCommande(commande.id, { accesVitrine: commande.id });
   }
 
   /** Les actions de modification : commande passée sans compte seulement. */

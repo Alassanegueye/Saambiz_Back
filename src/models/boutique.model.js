@@ -48,6 +48,32 @@ const Boutique = sequelize.define('Boutique', {
     type: DataTypes.TEXT,
     allowNull: true
   },
+  // ── Identité fiscale, facultative. Ce qu'elle décide. ──
+  //
+  // Au Sénégal, une facture porte le NINEA de celui qui vend — et c'est la
+  // boutique qui vend, SaamBiz n'héberge que la place de marché. Tant que ce
+  // champ est vide, le document émis s'intitule « REÇU DE COMMANDE » et porte
+  // la mention « sans TVA » ; dès qu'il est renseigné, le même document
+  // devient une « FACTURE ». Même gabarit, même numérotation : seul le titre
+  // et le bloc de mentions changent (voir `facture.render.js`).
+  //
+  // Facultatif, et ça doit le rester : exiger un NINEA empêcherait d'émettre
+  // la moindre pièce aux boutiques qui n'en ont pas — c'est-à-dire toutes,
+  // aujourd'hui. Mieux vaut un reçu honnête qu'une facture qui n'en est pas une.
+  //
+  // AUCUN INDEX sur ces deux colonnes : elles sont ajoutées par migration à
+  // une table existante, et `sync()` passe AVANT `migrate()`. Voir le bloc en
+  // tête de `refreshToken.model.js`, et le garde-fou
+  // `tests/unitaires/indexAvantMigration.test.js`.
+  ninea: {
+    type: DataTypes.STRING(32),
+    allowNull: true,
+  },
+  registreCommerce: {
+    type: DataTypes.STRING(64),
+    allowNull: true,
+    field: 'registre_commerce',
+  },
   // Image de couverture / bannière de la vitrine
   banniere: {
     type: DataTypes.TEXT,

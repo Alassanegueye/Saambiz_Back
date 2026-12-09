@@ -12,6 +12,7 @@ const { BadRequestError, ForbiddenError, NotFoundError } = require('../../errors
 const { normaliserTelephone, erreurTelephone } = require('../../utils/telephone');
 const { paginate, metaPagination } = require('../../utils/paginate');
 const { paiementEnLigneActif } = require('../../config/security');
+const FactureService = require('../facture/facture.service');
 
 /**
  * Un montant tel qu'on le lit sur un écran verrouillé : « 5 500 FCFA ».
@@ -518,6 +519,11 @@ class CommandeService {
         await CommandeService._decrementerStock(commande, t);
       }
 
+      // La pièce comptable est émise dans CETTE transaction : son numéro et
+      // l'encaissement sont validés ou annulés ensemble, sans trou dans la
+      // suite. Le PDF, lui, est rendu après le commit (voir facture.service).
+      await FactureService.emettreApresPaiement(commande.id, t);
+
       // APRÈS LE COMMIT, ET SEULEMENT S'IL A LIEU.
       //
       // Le webhook de paiement appelle cette méthode avec SA transaction, qu'il
@@ -916,6 +922,12 @@ class CommandeService {
       }
 
       await verrouillee.save({ transaction: t });
+
+      // Même geste que sur le chemin de la passerelle : un paiement confirmé à
+      // la main vaut une pièce comptable, et le client y a droit autant que
+      // s'il avait payé par Wave.
+      await FactureService.emettreApresPaiement(verrouillee.id, t);
+
       CommandeService._historiser({
         commandeId: verrouillee.id,
         auteurId: vendeurId,

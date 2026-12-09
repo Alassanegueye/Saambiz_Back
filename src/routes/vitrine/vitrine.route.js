@@ -129,6 +129,11 @@ const limiteModificationSuivi = rateLimit({
  */
 router.get('/suivi/:reference', limiteSuivi, VitrineController.suivreParNumero);
 router.patch('/suivi/:reference', limiteSuivi, limiteModificationSuivi, VitrineController.modifierParNumero);
+// La facture d'une commande sans compte. Même plafond que le suivi : elle se
+// demande avec la même paire référence + téléphone, donc elle s'énumérerait de
+// la même façon si on la laissait sans limite.
+router.get('/suivi/:reference/facture', limiteSuivi, VitrineController.factureParNumero);
+
 router.post('/suivi/:reference/annuler', limiteSuivi, limiteModificationSuivi, VitrineController.annulerParNumero);
 
 /**

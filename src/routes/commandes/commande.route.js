@@ -71,6 +71,12 @@ router.put('/:id/annuler', isAcheteur, CommandeController.annulerCommande);
 router.post('/:id/demande-annulation', isAcheteur, validate(demanderAnnulationSchema), CommandeController.demanderAnnulation);
 router.patch('/:id/demande-annulation', isVendeur, validate(repondreAnnulationSchema), CommandeController.repondreDemandeAnnulation);
 
+// La facture (ou le reçu) d'une commande payée.
+//
+// Ni isAcheteur ni isVendeur : les deux côtés y ont droit, et c'est le service
+// qui tranche — acheteur propriétaire, vendeur émetteur, ou administrateur.
+router.get('/:id/facture', CommandeController.factureCommande);
+
 // Détail d'une commande (l'accès est vérifié dans le service)
 router.get('/:id', CommandeController.getCommande);
 

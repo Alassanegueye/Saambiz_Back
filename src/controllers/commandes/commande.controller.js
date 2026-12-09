@@ -2,6 +2,7 @@
 const CommandeService = require('../../services/commandes/commande.service');
 const PaiementService = require('../../services/paiement/paiement.service');
 const DemandeRetourService = require('../../services/commandes/demandeRetour.service');
+const FactureService = require('../../services/facture/facture.service');
 const AccueilService = require('../../services/acheteurs/accueil.service');
 const asyncHandler = require('../../middlewares/asyncHandler');
 const { BadRequestError, ForbiddenError } = require('../../errors/AppError');
@@ -215,6 +216,19 @@ exports.repondreDemandeAnnulation = asyncHandler(async (req, res) => {
   );
   const commande = await CommandeService.getCommandeComplete(id);
   return res.status(200).json({ success: true, commande });
+});
+
+// -------------------- ACHETEUR/VENDEUR : la facture d'une commande --------------------
+//
+// Rend les métadonnées et un LIEN signé de dix minutes, jamais les octets du
+// PDF : le serveur n'a pas à relayer un fichier que R2 sait servir, et un lien
+// qui périme se partage moins facilement qu'une adresse permanente.
+exports.factureCommande = asyncHandler(async (req, res) => {
+  const facture = await FactureService.pourCommande(req.params.id, {
+    id: req.user.id,
+    role: req.user.role,
+  });
+  return res.status(200).json({ success: true, facture });
 });
 
 // -------------------- ACHETEUR : demander un retour/remboursement --------------------
