@@ -21,7 +21,7 @@
  * Les deux adresses sont couvertes : `/saambiz/v1` (référence) et `/saambiz`
  * (alias historique, encore appelé par les applications installées).
  *
- * 136 routes, dont 110 protégées.
+ * 137 routes, dont 111 protégées.
  */
 
 const request = require('supertest');
@@ -91,6 +91,7 @@ const ROUTES = [
   { methode: 'PATCH', chemin: '/commandes/:id/demande-annulation', url: '/commandes/3f6c1c2e-0000-4000-8000-000000000000/demande-annulation', protegee: true },
   { methode: 'POST', chemin: '/commandes/:id/demande-annulation', url: '/commandes/3f6c1c2e-0000-4000-8000-000000000000/demande-annulation', protegee: true },
   { methode: 'POST', chemin: '/commandes/:id/demande-retour', url: '/commandes/3f6c1c2e-0000-4000-8000-000000000000/demande-retour', protegee: true },
+  { methode: 'GET', chemin: '/commandes/:id/facture', url: '/commandes/3f6c1c2e-0000-4000-8000-000000000000/facture', protegee: true },
   { methode: 'PATCH', chemin: '/commandes/:id/paiement', url: '/commandes/3f6c1c2e-0000-4000-8000-000000000000/paiement', protegee: true },
   { methode: 'POST', chemin: '/commandes/:id/payer', url: '/commandes/3f6c1c2e-0000-4000-8000-000000000000/payer', protegee: true },
   { methode: 'PATCH', chemin: '/commandes/:id/statut', url: '/commandes/3f6c1c2e-0000-4000-8000-000000000000/statut', protegee: true },
@@ -208,8 +209,8 @@ function appeler(base, route) {
 
 describe('Contrat des routes mobiles', () => {
   it('l\'inventaire couvre bien toutes les routes attendues', () => {
-    expect(ROUTES).toHaveLength(136);
-    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(110);
+    expect(ROUTES).toHaveLength(137);
+    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(111);
   });
 
   describe.each(['/saambiz/v1', '/saambiz'])('adresse %s', (base) => {
