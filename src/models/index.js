@@ -28,6 +28,8 @@ const DemandeRetour = require('./demandeRetour.model');
 const AuditLog = require('./auditLog.model');
 const HistoriqueCommande = require('./historiqueCommande.model');
 const Facture = require('./facture.model');
+const PanierLigne = require('./panierLigne.model');
+const PanierRelance = require('./panierRelance.model');
 const Avis = require('./avis.model');
 const PreferenceClient = require('./preferenceClient.model');
 const BoutiqueCategorie = require('./boutiqueCategorie.model');
@@ -167,6 +169,15 @@ Facture.belongsTo(Commande, { foreignKey: 'commandeId', as: 'commande' });
 // Un avoir pointe la facture qu'il contre-passe. Même table, lien sur elle-même.
 Facture.belongsTo(Facture, { foreignKey: 'avoirDeId', as: 'factureAnnulee' });
 
+// ── Panier conservé sur le compte ───────────────────────────────────
+// `onDelete: CASCADE` des deux côtés : un compte supprimé n'a pas de panier,
+// et un produit retiré du catalogue ne doit pas laisser une ligne orpheline
+// que la lecture devrait filtrer à chaque fois.
+Utilisateur.hasMany(PanierLigne, { foreignKey: 'acheteurId', as: 'panier', onDelete: 'CASCADE' });
+PanierLigne.belongsTo(Utilisateur, { foreignKey: 'acheteurId', as: 'acheteur' });
+PanierLigne.belongsTo(Produit, { foreignKey: 'produitId', as: 'produit', onDelete: 'CASCADE' });
+Produit.hasMany(PanierLigne, { foreignKey: 'produitId', as: 'lignesPanier', onDelete: 'CASCADE' });
+
 Utilisateur.hasMany(AuditLog, { foreignKey: 'adminId', as: 'auditLogs' });
 AuditLog.belongsTo(Utilisateur, { foreignKey: 'adminId', as: 'admin' });
 
@@ -203,4 +214,5 @@ module.exports = {
   ProduitImage, DemandeRetour, AuditLog, HistoriqueCommande, Avis, PreferenceClient,
   VerificationEmail, BoutiqueCategorie, LienSuivi,
   Facture,
+  PanierLigne, PanierRelance,
 };

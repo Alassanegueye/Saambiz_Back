@@ -13,6 +13,7 @@ const { normaliserTelephone, erreurTelephone } = require('../../utils/telephone'
 const { paginate, metaPagination } = require('../../utils/paginate');
 const { paiementEnLigneActif } = require('../../config/security');
 const FactureService = require('../facture/facture.service');
+const PanierService = require('../panier/panier.service');
 
 /**
  * Un montant tel qu'on le lit sur un écran verrouillé : « 5 500 FCFA ».
@@ -479,6 +480,17 @@ class CommandeService {
       // sa commande sur saambiz.com avec son numéro.
       if (commande.acheteurId) {
         CommandeService._emailClient(commande, 'recue').catch(echecIgnore('e-mail accusé de réception au client'));
+
+        // Ce qui vient d'être commandé sort du panier du COMPTE. Le téléphone
+        // nettoie déjà le sien, mais il est le seul à le savoir : sans cette
+        // ligne, le client retrouverait sur un autre appareil un panier plein
+        // de ce qu'il vient de payer.
+        //
+        // Au mieux, et hors transaction : une commande réussie ne doit pas
+        // échouer parce que le panier n'a pas pu être nettoyé.
+        PanierService
+          .retirerProduits(commande.acheteurId, items)
+          .catch(echecIgnore('nettoyage du panier après commande'));
       }
 
       return await CommandeService.getCommandeComplete(commande.id);

@@ -20,7 +20,11 @@ const Notification = sequelize.define('Notification', {
     defaultValue: false,
   },
   type: {
-    type: DataTypes.ENUM('nouveau_produit', 'promotion', 'abonnement', 'systeme', 'commande'),
+    // 'panier' arrive par migration (20261210_panier_relance.sql) : `sync` ne
+    // sait pas étendre un ENUM déjà créé. Le déclarer ici ET là est la seule
+    // duplication voulue du projet — sans la ligne du modèle, Sequelize
+    // refuserait la valeur avant même d'interroger PostgreSQL.
+    type: DataTypes.ENUM('nouveau_produit', 'promotion', 'abonnement', 'systeme', 'commande', 'panier'),
     allowNull: false,
   },
   // Ce que la notification concerne, pour l'ouvrir d'un geste dans

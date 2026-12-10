@@ -5,6 +5,7 @@ const {
 const { NotFoundError } = require('../../errors/AppError');
 const CategorieService = require('../categories/categorie.service');
 const choisirDansTable = require('../../utils/choixDansTable');
+const rechercheFloue = require('./rechercheFloue');
 
 /**
  * Catalogue public : ce que voit un client, connecté ou non.
@@ -205,15 +206,34 @@ class CatalogueService {
     if (f.promo === true || f.promo === 'true' || f.promo === '1') et.push(EN_PROMO);
     if (f.exclure) where.id = { [Op.ne]: f.exclure };
 
+    // ── La recherche, et sa tolérance aux fautes ──
+    //
+    // Avant : une comparaison littérale, et rien d'autre. « chaussre » ne
+    // rendait aucun produit, et le client en concluait qu'il n'y en avait pas.
+    //
+    // Maintenant : ce qui CONTIENT le mot, ou ce qui lui RESSEMBLE (pg_trgm,
+    // voir `rechercheFloue.js`). Si l'extension n'est pas installée sur la
+    // base, la seconde moitié disparaît d'elle-même et on retrouve exactement
+    // le comportement d'avant — aucune recherche ne tombe en panne.
     const q = String(f.q || '').trim().slice(0, 80);
+    let pertinence = null;
     if (q) {
-      const motif = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
-      where[Op.or] = [
+      const flou = await rechercheFloue.disponible();
+      const { motif, ressemblance, pertinence: rang } = rechercheFloue.conditions(q, flou);
+      const ou = [
         { nom: { [Op.iLike]: motif } },
         { description: { [Op.iLike]: motif } },
         { marque: { [Op.iLike]: motif } },
         { '$categorie.nom$': { [Op.iLike]: motif } },
       ];
+      if (ressemblance) {
+        ou.push(ressemblance);
+        // Le seuil de l'opérateur `%` vit dans la session, et le pool recycle
+        // les connexions : il se repose avant chaque recherche floue.
+        await rechercheFloue.appliquerSeuil();
+        pertinence = rang;
+      }
+      where[Op.or] = ou;
     }
     where[Op.and] = et;
 
@@ -224,7 +244,12 @@ class CatalogueService {
       // `choisirDansTable` et non `TRIS[f.tri] ||` : la recherche directe
       // traverse la chaîne des prototypes, et `tri=constructor` renvoyait
       // la fonction `Object` — vraie, donc le repli ne jouait pas.
-      order: choisirDansTable(TRIS, f.tri, f.promo ? TRIS.promos : TRIS.recents),
+      // Une recherche floue se classe par ressemblance : le produit le plus
+      // proche de ce que le client a tapé d'abord. Sauf s'il a choisi son
+      // propre tri (prix croissant…), qui reste le sien.
+      order: pertinence && !f.tri
+        ? [[pertinence, 'DESC'], ...choisirDansTable(TRIS, null, TRIS.recents)]
+        : choisirDansTable(TRIS, f.tri, f.promo ? TRIS.promos : TRIS.recents),
       limit,
       offset: (page - 1) * limit,
       distinct: true,

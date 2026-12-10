@@ -3,6 +3,7 @@ const expireAbonnements = require('./abonnement.job');
 const cleanExpiredTokens = require('./cleanBlacklist.job');
 const expirerPromotions = require('./promotion.job');
 const purgerRefreshTokens = require('./purgeRefreshTokens.job');
+const relancerPaniersAbandonnes = require('./panierAbandonne.job');
 const logger = require('../utils/logger');
 
 function startJobs() {
@@ -45,7 +46,20 @@ function startJobs() {
     }
   });
 
-  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire)');
+  // Relance des paniers abandonnés — toutes les heures, à la demie.
+  //
+  // Horaire et non quotidien : un panier laissé le matin mérite un rappel le
+  // jour même, pas le lendemain. Le travail décide lui-même s'il est une
+  // heure convenable pour déranger quelqu'un (voir panierAbandonne.job).
+  cron.schedule('30 * * * *', async () => {
+    try {
+      await relancerPaniersAbandonnes();
+    } catch (err) {
+      logger.error('job.panierAbandonne erreur', { message: err.message });
+    }
+  });
+
+  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire | paniers: horaire)');
 }
 
 module.exports = startJobs;

@@ -190,6 +190,7 @@ const signalementRoutes = require('./routes/signalements/signalement.route');
 const deviceTokenRoutes = require('./routes/deviceToken.route');
 const adminManagementRoutes = require('./routes/adminManagement.route');
 const commandeRoutes = require('./routes/commandes/commande.route');
+const panierRoutes = require('./routes/panier/panier.route');
 const avisRoutes = require('./routes/avis/avis.route');
 const vitrineRoutes = require('./routes/vitrine/vitrine.route');
 const configPubliqueRoutes = require('./routes/config/configPublique.route');
@@ -247,6 +248,8 @@ apiRouter.use('/acheteurs', limiteParCompte, acheteursRoutes);
 apiRouter.use('/admin', limiteParCompte, adminRoutes);
 apiRouter.use('/paiement', limiteParCompte, paiementRoutes);
 apiRouter.use('/commandes', limiteParCompte, commandeRoutes);
+// Le panier conservé sur le compte : retrouvé d'un appareil à l'autre.
+apiRouter.use('/panier', limiteParCompte, panierRoutes);
 apiRouter.use('/avis', limiteParCompte, avisRoutes);
 apiRouter.use('/account', limiteParCompte, accountRoutes);
 apiRouter.use('/favoris', limiteParCompte, favoriRoutes);
