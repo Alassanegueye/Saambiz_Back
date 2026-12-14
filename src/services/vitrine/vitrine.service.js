@@ -32,6 +32,7 @@ const AvisService = require('../avis/avis.service');
 const { BadRequestError, ForbiddenError, NotFoundError } = require('../../errors/AppError');
 const logger = require('../../utils/logger');
 const { normaliserTelephone, erreurTelephone } = require('../../utils/telephone');
+const { prixDevisesPublics } = require('../../utils/devises');
 const { estEmailValide } = require('../../utils/email');
 const choisirDansTable = require('../../utils/choixDansTable');
 
@@ -66,7 +67,7 @@ const PRODUITS_PAR_PAGE_VITRINE = 12;
 // Ce qu'on publie d'un produit. Rien de plus : ni le vendeurId, ni les
 // compteurs internes.
 const ATTRIBUTS_PRODUIT = [
-  'id', 'nom', 'description', 'prix', 'prix_promo', 'image', 'marque',
+  'id', 'nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'image', 'marque',
   'attributs', 'quantite', 'disponible', 'categorieId', 'createdAt',
 ];
 
@@ -132,6 +133,10 @@ class VitrineService {
       prix: enPromo ? promo : prix,
       prixBarre: enPromo ? prix : null,
       remise: enPromo ? Math.round(((prix - promo) / prix) * 100) : 0,
+      // Les mêmes prix en devises que dans l'application, sous la même
+      // forme : le site d'une boutique et sa fiche produit dans l'app ne
+      // doivent pas annoncer des choses différentes.
+      prixDevises: prixDevisesPublics(p.prix_devises),
       image: p.image,
       images: (p.images || []).map((i) => i.url),
       marque: p.marque,

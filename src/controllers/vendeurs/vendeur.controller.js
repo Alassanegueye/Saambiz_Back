@@ -48,7 +48,7 @@ class VendeurController {
   // -------------------- AJOUTER PRODUIT --------------------
   static ajouterProduit = asyncHandler(async (req, res) => {
     const vendeurId = req.user.id;
-    const { nom, description, prix, prix_promo, quantite, categorieId, marque, attributs, disponible } = req.body;
+    const { nom, description, prix, prix_promo, prix_devises, quantite, categorieId, marque, attributs, disponible } = req.body;
     const image = req.file;
     const nomVendeur = `${req.user.prenom || ''} ${req.user.nom || ''}`.trim();
 
@@ -57,6 +57,9 @@ class VendeurController {
       description,
       prix,
       prix_promo,
+      // Prix d'affichage dans d'autres devises ; le formulaire étant en
+      // multipart, ils arrivent en JSON (voir utils/devises.js).
+      prix_devises,
       quantite,
       categorieId,
       image,

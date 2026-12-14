@@ -51,9 +51,11 @@ const TRIS = {
 };
 
 const ATTRIBUTS = [
-  'id', 'nom', 'description', 'prix', 'prix_promo', 'quantite', 'image', 'marque',
+  'id', 'nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'quantite', 'image', 'marque',
   'attributs', 'disponible', 'vues', 'nombre_ventes', 'vendeurId', 'categorieId', 'createdAt',
 ];
+
+const { prixDevisesPublics } = require('../../utils/devises');
 
 const nombre = (v) => (v == null ? null : Number(v));
 
@@ -131,6 +133,10 @@ class CatalogueService {
       prixPromo,
       remise: prixPromo != null && prix > 0 ? Math.round((1 - prixPromo / prix) * 100) : 0,
       finPromotion,
+      // Prix d'affichage dans d'autres devises. Informatifs : le client
+      // paie `prixPromo ?? prix`, en francs, et rien d'autre. Une remise ne
+      // s'y applique pas — ce sont des montants saisis à la main.
+      prixDevises: prixDevisesPublics(p.prix_devises),
       image: p.image || '',
       images: (p.images || []).sort((x, y) => (x.ordre || 0) - (y.ordre || 0)).map((i) => i.url).filter(Boolean),
       marque: p.marque || null,

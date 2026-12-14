@@ -26,6 +26,19 @@ const Produit = sequelize.define('Produit', {
     type: DataTypes.DECIMAL(10, 2),
     allowNull: true,
   },
+  /**
+   * Prix d'AFFICHAGE dans d'autres devises : [{ devise: 'EUR', prix: 12.5 }].
+   *
+   * Pour le client de la diaspora qui lit un prix en francs sans savoir ce
+   * qu'il vaut chez lui. Le vendeur saisit chaque montant à la main, et
+   * `prix` reste seul à décider de ce qui est encaissé : panier, commande,
+   * paiement et facture ne regardent jamais cette colonne. Voir
+   * `utils/devises.js`, qui tient la liste des devises permises.
+   */
+  prix_devises: {
+    type: DataTypes.JSONB,
+    allowNull: true,
+  },
   quantite: {
     type: DataTypes.INTEGER,
     allowNull: false,

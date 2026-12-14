@@ -10,6 +10,7 @@ const { Op, fn, col } = require('sequelize');
 const crypto = require('crypto');
 const { BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError } = require('../../errors/AppError');
 const { normaliserTelephone, erreurTelephone } = require('../../utils/telephone');
+const { normaliserPrixDevises } = require('../../utils/devises');
 
 // Dix par page, depuis l'unique source. La copie locale de `paginate` qui
 // se trouvait plus bas prenait le `limit` de la requete sans borne haute.
@@ -39,7 +40,7 @@ const SLUGS_RESERVES = [
 ];
 
 // Champs modifiables sur un Produit (liste blanche)
-const PRODUIT_FIELDS = ['nom', 'description', 'prix', 'prix_promo', 'quantite', 'categorieId', 'marque', 'attributs', 'disponible'];
+const PRODUIT_FIELDS = ['nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'quantite', 'categorieId', 'marque', 'attributs', 'disponible'];
 
 // Champs modifiables sur une Boutique (liste blanche)
 const BOUTIQUE_FIELDS = ['nom', 'slug', 'description', 'slogan', 'localisation', 'telephone', 'whatsapp', 'ville', 'latitude', 'longitude', 'banniere', 'couleur_theme', 'categorie'];
@@ -82,11 +83,15 @@ class VendeurService {
 
   // -------------------- AJOUTER PRODUIT --------------------
   static async ajouterProduit(vendeurId, {
-    nom, description, prix, prix_promo, quantite, categorieId,
+    nom, description, prix, prix_promo, prix_devises, quantite, categorieId,
     image, marque, attributs, disponible, nomVendeur
   }) {
     const t = await sequelize.transaction();
     try {
+      // Avant l'upload : un prix en devise mal formé doit faire échouer la
+      // création sans avoir déjà déposé une image chez l'hébergeur.
+      const devises = VendeurService._verifierPrixDevises(prix_devises);
+
       let imageUrl = null;
       if (image?.buffer) imageUrl = await uploadImage(image.buffer, 'produits');
 
@@ -98,6 +103,7 @@ class VendeurService {
 
       const produit = await Produit.create({
         nom, description, prix, prix_promo: prix_promo || null,
+        prix_devises: devises ?? null,
         quantite, image: imageUrl,
         vendeurId, categorieId, marque, attributs: attributsParsed, disponible
       }, { transaction: t });
@@ -116,6 +122,25 @@ class VendeurService {
     } catch (err) {
       await t.rollback();
       throw err;
+    }
+  }
+
+  /**
+   * Prix d'affichage dans d'autres devises, vérifiés avant d'entrer en base.
+   *
+   * La liste des devises permises et les règles tiennent dans
+   * `utils/devises.js` ; ici on ne fait que traduire son refus en 400, pour
+   * que le vendeur lise « Devise inconnue : XYZ. » plutôt qu'une erreur de
+   * sérialisation JSONB.
+   *
+   * @returns {Array|null|undefined} la liste propre, `null` pour « aucun »,
+   *   `undefined` quand le client n'en parle pas (champ à ne pas toucher).
+   */
+  static _verifierPrixDevises(valeur) {
+    try {
+      return normaliserPrixDevises(valeur);
+    } catch (e) {
+      throw new BadRequestError(e.message);
     }
   }
 
@@ -154,6 +179,14 @@ class VendeurService {
       const safeUpdates = {};
       for (const field of PRODUIT_FIELDS) {
         if (updates[field] !== undefined) safeUpdates[field] = updates[field];
+      }
+
+      if (safeUpdates.prix_devises !== undefined) {
+        // `null` est une valeur à part entière ici : c'est ainsi que le
+        // vendeur retire tous ses prix en devises.
+        safeUpdates.prix_devises = VendeurService._verifierPrixDevises(
+          safeUpdates.prix_devises,
+        ) ?? null;
       }
 
       if (updates.attributs !== undefined) {
