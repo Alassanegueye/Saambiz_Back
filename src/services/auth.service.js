@@ -18,6 +18,8 @@ const { uploadImage } = require('./stockage/upload.service');
 const { appliquerDefautsBoutique, genererSlugUnique } = require('../utils/boutiqueDefaults');
 const CategorieBoutiqueService = require('./categories/categorieBoutique.service');
 const { normaliserTelephone, erreurTelephone, variantesTelephone } = require('../utils/telephone');
+const { messageAccueil } = require('../utils/messageAccueil');
+const { refusDeRoleDansApplication } = require('../utils/clientAppel');
 
 class AuthService {
 
@@ -379,6 +381,17 @@ class AuthService {
         return { success: false, error: `Votre compte est ${utilisateur.statut}` };
       }
 
+      // AVANT L'ÉMISSION DES JETONS. L'application mobile n'a d'écran que
+      // pour un acheteur ou un vendeur : un compte d'administration qui s'y
+      // connectait recevait tout de même une session valide, que l'écran
+      // refusait ensuite d'ouvrir — jetons d'administration écrits sur le
+      // téléphone, et toujours valables pour qui savait s'en servir. Le
+      // serveur tranche maintenant lui-même, et dit pourquoi.
+      if (contexte.applicationMobile) {
+        const refus = refusDeRoleDansApplication(utilisateur.role);
+        if (refus) return { success: false, error: refus, interdit: true };
+      }
+
       return await AuthService.ouvrirSession(utilisateur, contexte);
 
     } catch (error) {
@@ -527,6 +540,11 @@ class AuthService {
       .enregistrer({ utilisateurId: utilisateur.id, userAgent: contexte.userAgent, ip: contexte.ip })
       .catch(echecIgnore('journal des connexions (utilisateur)'));
 
+    // Lu AVANT l'écriture ci-dessous, qui remplit `premiereConnexion` : c'est
+    // le seul instant où l'on sait encore que personne n'était jamais entré
+    // sur ce compte. Le message d'accueil s'en sert.
+    const toutePremiereConnexion = !utilisateur.premiereConnexion;
+
     // Dates de connexion : la première n'est écrite qu'une fois. Une panne
     // ici ne doit pas empêcher de se connecter.
     const maintenant = new Date();
@@ -599,9 +617,21 @@ class AuthService {
       if (b) boutique = { id: b.id, nom: b.nom, logo: b.logo };
     }
 
+    // Le bandeau que l'application affiche en arrivant. Composé ici parce
+    // que le rôle, la boutique et la toute première connexion sont connus
+    // ici — et pour qu'une retouche de formulation ne demande pas une
+    // nouvelle version de l'application.
+    const accueil = messageAccueil({
+      prenom: utilisateur.prenom,
+      role: utilisateur.role,
+      boutique: boutique?.nom,
+      premiereConnexion: toutePremiereConnexion,
+    });
+
     return {
       success: true,
-      message: "Connexion réussie",
+      message: accueil.titre,
+      accueil,
       token,
       refreshToken,
       utilisateur: { ...utilisateur.toJSON(), isFirstLogin: utilisateur.isFirstLogin, boutique },
@@ -723,7 +753,30 @@ class AuthService {
       sid: rotation.ligne?.id,
     });
 
-    return { success: true, token: newToken, refreshToken: rotation.token };
+    // Revenir sur un compte mémorisé passe par ici : pour la personne, c'est
+    // une arrivée, et l'application affiche le même bandeau qu'après une
+    // connexion. Elle le demande explicitement (`accueil: true` dans le
+    // corps) : les renouvellements silencieux, bien plus nombreux, ne paient
+    // pas la requête « boutique » que ce bandeau coûte.
+    let accueil;
+    if (contexte.avecAccueil) {
+      let nomBoutique = null;
+      if (utilisateur.role === 'Vendeur') {
+        const b = await Boutique.findOne({
+          where: { vendeurId: utilisateur.id },
+          attributes: ['nom'],
+          order: [['createdAt', 'ASC']],
+        }).catch(echecIgnore('boutique du vendeur à la reprise de session', null));
+        nomBoutique = b?.nom || null;
+      }
+      accueil = messageAccueil({
+        prenom: utilisateur.prenom,
+        role: utilisateur.role,
+        boutique: nomBoutique,
+      });
+    }
+
+    return { success: true, token: newToken, refreshToken: rotation.token, accueil };
   }
 }
 

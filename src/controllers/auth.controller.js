@@ -3,7 +3,8 @@ const AuthService = require('../services/auth.service');
 const InscriptionService = require('../services/inscription.service');
 const formatUser = require('../utils/formatUser');
 const asyncHandler = require('../middlewares/asyncHandler');
-const { BadRequestError, UnauthorizedError } = require('../errors/AppError');
+const { BadRequestError, UnauthorizedError, ForbiddenError } = require('../errors/AppError');
+const { estAppelApplicationMobile } = require('../utils/clientAppel');
 
 /**
  * Contrôleurs d'authentification.
@@ -76,17 +77,28 @@ exports.login = asyncHandler(async (req, res) => {
   }
 
   // Contexte d'appareil : sert à présenter « vos sessions ouvertes » et à
-  // repérer une connexion inhabituelle.
-  const contexte = { userAgent: req.get('user-agent'), ip: req.ip };
+  // repérer une connexion inhabituelle. `applicationMobile` dit si l'appel
+  // vient de l'application : elle n'ouvre pas de session d'administration.
+  const contexte = {
+    userAgent: req.get('user-agent'),
+    ip: req.ip,
+    applicationMobile: estAppelApplicationMobile(req),
+  };
   const result = await AuthService.login({ identifiant, mot_de_passe }, contexte);
 
   if (!result.success) {
+    // Le mot de passe était bon, mais ce compte n'a pas sa place dans ce
+    // client : c'est un interdit (403), pas une saisie fautive (400).
+    if (result.interdit) throw new ForbiddenError(result.error || result.message);
     throw new BadRequestError(result.error || result.message);
   }
 
+  // `accueil` porte le bandeau que l'application affiche en arrivant : le
+  // texte est écrit ici, pas dans le téléphone (voir utils/messageAccueil).
   return res.status(200).json({
     token: result.token,
     refreshToken: result.refreshToken,
+    accueil: result.accueil,
     utilisateur: formatUser(result.utilisateur),
     abonnement: result.abonnement,
     menus: result.menus || [],
@@ -107,6 +119,7 @@ exports.connexionSociale = asyncHandler(async (req, res) => {
   return res.status(200).json({
     token: result.token,
     refreshToken: result.refreshToken,
+    accueil: result.accueil,
     utilisateur: formatUser(result.utilisateur),
     abonnement: result.abonnement,
     menus: result.menus || [],
@@ -138,12 +151,20 @@ exports.refresh = asyncHandler(async (req, res) => {
   const result = await AuthService.refreshToken(refreshToken, {
     userAgent: req.get('user-agent'),
     ip: req.ip,
+    // Demandé par l'application quand la personne revient sur un compte
+    // mémorisé : elle arrive, elle a droit au même bandeau qu'après une
+    // connexion. Absent des renouvellements silencieux.
+    avecAccueil: req.body?.accueil === true,
   });
   if (!result.success) {
     throw new UnauthorizedError(result.message);
   }
 
-  return res.status(200).json({ token: result.token, refreshToken: result.refreshToken });
+  return res.status(200).json({
+    token: result.token,
+    refreshToken: result.refreshToken,
+    ...(result.accueil ? { accueil: result.accueil } : {}),
+  });
 });
 
 // Vérification email

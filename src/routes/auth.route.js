@@ -120,9 +120,36 @@ router.post(
  *                 example: 123456
  *     responses:
  *       200:
- *         description: Connexion réussie
+ *         description: >
+ *           Connexion réussie. `accueil` porte le bandeau à afficher
+ *           (`titre` + `message`) : le texte est composé par le serveur,
+ *           le client l'affiche tel quel.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 token: { type: string }
+ *                 refreshToken: { type: string }
+ *                 accueil:
+ *                   type: object
+ *                   properties:
+ *                     titre:
+ *                       type: string
+ *                       example: Connexion réussie
+ *                     message:
+ *                       type: string
+ *                       example: Bonjour Balla, vos favoris, votre panier et vos commandes vous suivent ici.
+ *                 utilisateur: { type: object }
  *       400:
  *         description: Identifiant incorrect
+ *       403:
+ *         description: >
+ *           Mot de passe correct, mais ce compte n'a pas sa place dans ce
+ *           client : un compte d'administration ne se connecte pas depuis
+ *           l'application mobile (en-tête `X-Client: mobile`, ou
+ *           `X-App-Version` pour les versions déjà installées). Aucun jeton
+ *           n'est émis. Le `message` explique où se connecter.
  */
 /**
  * @swagger
