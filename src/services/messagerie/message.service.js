@@ -1,5 +1,6 @@
 const { Message, MessageSite, Utilisateur, Boutique } = require('../../models');
 const { paginate, metaPagination } = require('../../utils/paginate');
+const { bornesJour } = require('../../utils/bornesJour');
 const { Op, fn, col, literal } = require('sequelize');
 const sequelize = require('../../config/db');
 const { getIO } = require('../socket.service');
@@ -94,7 +95,15 @@ class MessageService {
     return messages;
   }
 
-  static async getConversations(userId, { page, limit } = {}) {
+  /**
+   * @param {object} [f] filtres, tous facultatifs
+   * @param {string} [f.du]      jour de debut inclus, `AAAA-MM-JJ`
+   * @param {string} [f.au]      jour de fin inclus, `AAAA-MM-JJ`
+   * @param {string} [f.nonLues] `true` : seulement celles qui attendent une lecture
+   * @param {string} [f.avec]    `boutique` ou `personne`
+   * @param {string} [f.q]       cherche dans le nom et dans le dernier message
+   */
+  static async getConversations(userId, { page, limit, du, au, nonLues, avec, q } = {}) {
     // Récupère les derniers messages par interlocuteur. La boutique de chaque
     // participant vient avec : quand l'interlocuteur est un vendeur, l'écran
     // affiche le nom et le logo de sa boutique plutôt que son nom personnel.
@@ -111,7 +120,10 @@ class MessageService {
       include: [participant('expediteur'), participant('destinataire')],
       order: [['createdAt', 'DESC']]
     });
-    const toutes = MessageService.regrouperConversations(messages, userId);
+    const toutes = MessageService.filtrerConversations(
+      MessageService.regrouperConversations(messages, userId),
+      { du, au, nonLues, avec, q },
+    );
 
     // PAGINATION EN MÉMOIRE, et c'est assumé : le regroupement se fait après
     // la lecture — une conversation est le DERNIER message echange avec
@@ -158,10 +170,72 @@ class MessageService {
         ...m,
         interlocuteurId,
         interlocuteur: { ...personne, id: interlocuteurId, boutique },
+        // Qui a ecrit en dernier. L'ecran prefixe l'extrait par « Vous : »
+        // quand c'est l'appelant : sans cela, une liste de conversations ou
+        // l'on a repondu en dernier se lit comme si l'autre venait d'ecrire.
+        // Decide ici parce que le telephone, lui, ne connait pas toujours
+        // son propre identifiant au moment de dessiner la liste.
+        envoyeParMoi: moiExpediteur,
         nombreNonLus: nonLu
       });
     }
     return Array.from(conversations.values());
+  }
+
+  /**
+   * Les conversations retenues par les filtres de l'ecran.
+   *
+   * APRES le regroupement, et c'est le point important : une conversation
+   * est le DERNIER message echange avec quelqu'un. Filtrer les messages
+   * avant de regrouper changerait lequel est le dernier — une conversation
+   * d'hier afficherait un extrait d'il y a trois semaines, et « hier » ne
+   * voudrait plus rien dire. On regroupe, puis on filtre, puis on pagine :
+   * le total annonce correspond ainsi a ce qui est montre.
+   */
+  static filtrerConversations(conversations, { du, au, nonLues, avec, q } = {}) {
+    const { debut, fin } = bornesJour(du, au);
+    const seulementNonLues = String(nonLues) === 'true';
+    const cible = ['boutique', 'personne'].includes(String(avec)) ? String(avec) : null;
+    const recherche = MessageService.normaliser(q);
+
+    return conversations.filter((c) => {
+      if (debut || fin) {
+        const date = c.createdAt ? new Date(c.createdAt) : null;
+        if (!date || Number.isNaN(date.getTime())) return false;
+        if (debut && date < debut) return false;
+        if (fin && date >= fin) return false;
+      }
+
+      if (seulementNonLues && !(c.nombreNonLus > 0)) return false;
+
+      if (cible) {
+        const estBoutique = Boolean(c.interlocuteur?.boutique);
+        if (cible === 'boutique' && !estBoutique) return false;
+        if (cible === 'personne' && estBoutique) return false;
+      }
+
+      if (recherche) {
+        const i = c.interlocuteur || {};
+        const champs = [i.boutique?.nom, i.prenom, i.nom, c.contenu];
+        if (!champs.some((v) => MessageService.normaliser(v).includes(recherche))) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }
+
+  /**
+   * Minuscules, sans accents : « Ndèye » doit se trouver en tapant « ndeye ».
+   * Les claviers d'ici n'ont pas toujours les accents sous la main.
+   */
+  static normaliser(valeur) {
+    return String(valeur || '')
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .toLowerCase()
+      .trim();
   }
 
   static async marquerLu(messageId, destinataireId) {

@@ -2,6 +2,7 @@ const { Op } = require('sequelize');
 const { Notification, Utilisateur, Favori, Boutique } = require('../../models');
 const { getIO } = require('../socket.service');
 const { paginate, metaPagination } = require('../../utils/paginate');
+const { bornesJour, jour } = require('../../utils/bornesJour');
 const { sendPushToUsers } = require('../push.service');
 const echecIgnore = require('../../utils/echecIgnore');
 
@@ -122,10 +123,10 @@ class NotificationService {
   static filtresNotifications({ du, au, type, nonLues, q } = {}) {
     const where = {};
 
-    const debut = this.jour(du, 0);
     // La borne haute est inclusive : `au=2026-12-14` doit garder ce qui est
-    // arrive a 23h59 ce jour-la, d'ou la fin de journee et non son debut.
-    const fin = this.jour(au, 1);
+    // arrive a 23h59 ce jour-la. Voir utils/bornesJour, partage avec la
+    // liste des conversations, qui accepte les memes parametres.
+    const { debut, fin } = bornesJour(du, au);
     if (debut && fin) where.createdAt = { [Op.gte]: debut, [Op.lt]: fin };
     else if (debut) where.createdAt = { [Op.gte]: debut };
     else if (fin) where.createdAt = { [Op.lt]: fin };
@@ -146,13 +147,9 @@ class NotificationService {
     return where;
   }
 
-  /** `AAAA-MM-JJ` en Date, a minuit, decalee de [joursEnPlus]. Null si illisible. */
+  /** Conservee : `utils/bornesJour` en tient la regle. */
   static jour(valeur, joursEnPlus = 0) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(valeur || ''))) return null;
-    const d = new Date(`${valeur}T00:00:00.000Z`);
-    if (Number.isNaN(d.getTime())) return null;
-    d.setUTCDate(d.getUTCDate() + joursEnPlus);
-    return d;
+    return jour(valeur, joursEnPlus);
   }
 
   static async marquerLue(notifId, userId) {

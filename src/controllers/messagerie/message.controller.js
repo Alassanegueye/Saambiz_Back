@@ -14,9 +14,16 @@ exports.getConversation = asyncHandler(async (req, res) => {
 });
 
 exports.getConversations = asyncHandler(async (req, res) => {
+  // `du`, `au`, `nonLues`, `avec` et `q` sont facultatifs : une application
+  // qui ne les envoie pas recoit la liste entiere, comme avant.
   const resultat = await MessageService.getConversations(req.user.id, {
     page: req.query.page,
     limit: req.query.limit,
+    du: req.query.du,
+    au: req.query.au,
+    nonLues: req.query.nonLues,
+    avec: req.query.avec,
+    q: req.query.q,
   });
   return res.status(200).json(resultat);
 });
