@@ -1,3 +1,4 @@
+const { Op } = require('sequelize');
 const { Notification, Utilisateur, Favori, Boutique } = require('../../models');
 const { getIO } = require('../socket.service');
 const { paginate, metaPagination } = require('../../utils/paginate');
@@ -88,16 +89,70 @@ class NotificationService {
    *
    * Elle en rendait cinquante d'un bloc, sans moyen de voir les suivantes :
    * au-dela, l'historique etait simplement inaccessible.
+   *
+   * Les filtres sont rendus ici, et non dans le telephone : avec dix lignes
+   * par page, filtrer la page affichee ne filtrerait que ces dix lignes et
+   * donnerait un resultat faux des la deuxieme page.
+   *
+   * @param {object} [f]
+   * @param {string} [f.du]       jour de debut inclus, `AAAA-MM-JJ`
+   * @param {string} [f.au]       jour de fin inclus, `AAAA-MM-JJ`
+   * @param {string} [f.type]     un des types de l'ENUM ; ignore sinon
+   * @param {string} [f.nonLues]  `true` pour ne garder que les non lues
+   * @param {string} [f.q]        cherche dans le titre et le message
    */
-  static async mesNotifications(userId, { page, limit } = {}) {
+  static async mesNotifications(userId, { page, limit, du, au, type, nonLues, q } = {}) {
     const { page: p, limit: l, offset } = paginate(page, limit);
+    const where = { utilisateurId: userId, ...this.filtresNotifications({ du, au, type, nonLues, q }) };
     const { rows, count } = await Notification.findAndCountAll({
-      where: { utilisateurId: userId },
+      where,
       order: [['createdAt', 'DESC']],
       limit: l,
       offset,
     });
     return { notifications: rows, ...metaPagination(count, p, l) };
+  }
+
+  /**
+   * Traduit les parametres d'URL en clauses Sequelize.
+   *
+   * Un type inconnu est ignore plutot que transmis : la colonne est un ENUM,
+   * et PostgreSQL repondrait par une erreur 500 sur `?type=nimporte`.
+   */
+  static filtresNotifications({ du, au, type, nonLues, q } = {}) {
+    const where = {};
+
+    const debut = this.jour(du, 0);
+    // La borne haute est inclusive : `au=2026-12-14` doit garder ce qui est
+    // arrive a 23h59 ce jour-la, d'ou la fin de journee et non son debut.
+    const fin = this.jour(au, 1);
+    if (debut && fin) where.createdAt = { [Op.gte]: debut, [Op.lt]: fin };
+    else if (debut) where.createdAt = { [Op.gte]: debut };
+    else if (fin) where.createdAt = { [Op.lt]: fin };
+
+    const types = Notification.getAttributes().type.values || [];
+    if (type && types.includes(type)) where.type = type;
+
+    if (String(nonLues) === 'true') where.lue = false;
+
+    const recherche = String(q || '').trim();
+    if (recherche) {
+      where[Op.or] = [
+        { titre: { [Op.iLike]: `%${recherche}%` } },
+        { message: { [Op.iLike]: `%${recherche}%` } },
+      ];
+    }
+
+    return where;
+  }
+
+  /** `AAAA-MM-JJ` en Date, a minuit, decalee de [joursEnPlus]. Null si illisible. */
+  static jour(valeur, joursEnPlus = 0) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(valeur || ''))) return null;
+    const d = new Date(`${valeur}T00:00:00.000Z`);
+    if (Number.isNaN(d.getTime())) return null;
+    d.setUTCDate(d.getUTCDate() + joursEnPlus);
+    return d;
   }
 
   static async marquerLue(notifId, userId) {

@@ -3,9 +3,16 @@ const asyncHandler = require('../../middlewares/asyncHandler');
 const { NotFoundError } = require('../../errors/AppError');
 
 exports.mesNotifications = asyncHandler(async (req, res) => {
+  // `du`, `au`, `type`, `nonLues` et `q` sont facultatifs : une application
+  // qui ne les envoie pas recoit la liste entiere, comme avant.
   const resultat = await NotificationService.mesNotifications(req.user.id, {
     page: req.query.page,
     limit: req.query.limit,
+    du: req.query.du,
+    au: req.query.au,
+    type: req.query.type,
+    nonLues: req.query.nonLues,
+    q: req.query.q,
   });
   return res.status(200).json(resultat);
 });
