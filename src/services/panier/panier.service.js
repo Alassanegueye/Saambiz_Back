@@ -5,6 +5,7 @@ const {
   PanierLigne, Produit, Boutique, Utilisateur,
 } = require('../../models');
 const logger = require('../../utils/logger');
+const FraisLivraisonService = require('../livraison/fraisLivraison.service');
 
 /** Au-delà, ce n'est plus un panier. Protège aussi la lecture, qui résout
  *  chaque produit : cent lignes, cent produits, une requête. */
@@ -101,7 +102,7 @@ class PanierService {
     const parId = new Map(produits.map((p) => [p.id, p]));
 
     const vendeurIds = [...new Set(produits.map((p) => p.vendeurId))];
-    const [boutiques, vendeurs] = await Promise.all([
+    const [boutiques, vendeurs, fraisDe] = await Promise.all([
       vendeurIds.length
         ? Boutique.findAll({
           where: { vendeurId: { [Op.in]: vendeurIds } },
@@ -114,6 +115,11 @@ class PanierService {
           attributes: ['id', 'statut', 'compteSupprime'],
         })
         : [],
+      // Les frais de livraison du vendeur voyagent avec la ligne : sans eux,
+      // l'application afficherait un total « hors livraison » et le client
+      // découvrirait le supplément à la validation. Chaque vendeur fixe le
+      // sien, l'application n'a donc aucun moyen de le deviner.
+      FraisLivraisonService.montantsPour(vendeurIds),
     ]);
     const boutiqueDe = new Map(boutiques.map((b) => [b.vendeurId, b]));
     const vendeurDe = new Map(vendeurs.map((v) => [v.id, v]));
@@ -154,6 +160,10 @@ class PanierService {
         vendeurId: produit.vendeurId,
         vendeurNom: boutique ? boutique.nom : null,
         boutiqueLogo: boutique ? boutique.logo : null,
+        // `null` quand ce vendeur n'a pas fixé de tarif : la livraison est
+        // alors à convenir avec lui, et la commande n'en portera aucun.
+        // À ne pas confondre avec 0, qui veut dire « livraison offerte ».
+        fraisLivraison: fraisDe.has(produit.vendeurId) ? fraisDe.get(produit.vendeurId) : null,
         options: ligne.options || {},
         quantite,
         quantiteDemandee: ligne.quantite,

@@ -28,12 +28,17 @@ jest.mock('../../src/models', () => ({
   Produit: { findAll: jest.fn(async () => []) },
   Boutique: { findAll: jest.fn(async () => []) },
   Utilisateur: { findAll: jest.fn(async () => []) },
+  // Les frais de livraison du vendeur voyagent avec chaque ligne depuis que
+  // chaque boutique fixe les siens.
+  FraisLivraison: { findAll: jest.fn(async () => []) },
 }));
 
 const { Op } = require('sequelize');
 const PanierService = require('../../src/services/panier/panier.service');
 const { cleDe, normaliser, MAX_LIGNES } = PanierService;
-const { PanierLigne, Produit, Boutique, Utilisateur } = require('../../src/models');
+const {
+  PanierLigne, Produit, Boutique, Utilisateur, FraisLivraison,
+} = require('../../src/models');
 
 const UN = '11111111-1111-4111-8111-111111111111';
 const DEUX = '22222222-2222-4222-8222-222222222222';
@@ -163,11 +168,12 @@ const produit = (extra = {}) => ({
 });
 
 describe('La lecture du panier', () => {
-  const brancher = (lignes, produits, boutiques = [], vendeurs = []) => {
+  const brancher = (lignes, produits, boutiques = [], vendeurs = [], frais = []) => {
     PanierLigne.findAll.mockResolvedValue(lignes);
     Produit.findAll.mockResolvedValue(produits);
     Boutique.findAll.mockResolvedValue(boutiques);
     Utilisateur.findAll.mockResolvedValue(vendeurs);
+    FraisLivraison.findAll.mockResolvedValue(frais);
   };
 
   test('rend le prix ACTUEL du produit, pas celui de l\'ajout', async () => {
@@ -251,6 +257,35 @@ describe('La lecture du panier', () => {
     );
     const panier = await PanierService.lire('a-1');
     expect(panier.indisponibles[0].motif).toBe('boutique_fermee');
+  });
+
+  test('porte les frais de livraison du vendeur, pour que le téléphone ne les devine pas', async () => {
+    // Le panier affichait « hors frais de livraison » et le client
+    // découvrait le supplément à la validation. Chaque boutique fixe
+    // désormais le sien : l'application n'a aucun moyen de le calculer.
+    brancher(
+      [{ cle: UN, produitId: UN, options: {}, quantite: 1 }],
+      [produit()],
+      [{ vendeurId: 'v-1', nom: 'Chez Awa', logo: null, statut: 'actif' }],
+      [{ id: 'v-1', statut: 'actif', compteSupprime: false }],
+      [{ vendeurId: 'v-1', montant: '2500' }],
+    );
+    const panier = await PanierService.lire('a-1');
+    expect(panier.items[0].fraisLivraison).toBe(2500);
+  });
+
+  test('rend `null` — et non 0 — quand le vendeur n\'a pas fixé de tarif', async () => {
+    // La nuance compte à l'affichage : `0` est une livraison offerte,
+    // l'absence de tarif est une livraison à convenir avec le vendeur.
+    brancher(
+      [{ cle: UN, produitId: UN, options: {}, quantite: 1 }],
+      [produit()],
+      [{ vendeurId: 'v-1', nom: 'Chez Awa', logo: null, statut: 'actif' }],
+      [{ id: 'v-1', statut: 'actif', compteSupprime: false }],
+      [],
+    );
+    const panier = await PanierService.lire('a-1');
+    expect(panier.items[0].fraisLivraison).toBeNull();
   });
 
   test('ne va rien chercher pour un panier vide', async () => {

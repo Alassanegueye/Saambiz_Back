@@ -2,7 +2,7 @@
 const crypto = require('crypto');
 const { Commande, LigneCommande, Produit, Utilisateur, Boutique, HistoriqueCommande } = require('../../models');
 const sequelize = require('../../config/db');
-const ConfigService = require('../config/config.service');
+const FraisLivraisonService = require('../livraison/fraisLivraison.service');
 const NotificationService = require('../notifications/notification.service');
 const { getIO } = require('../socket.service');
 const logger = require('../../utils/logger');
@@ -126,16 +126,23 @@ class CommandeService {
     return `CMD-${corps.slice(0, 4)}-${corps.slice(4, 8)}-${corps.slice(8)}`;
   }
 
-  static async _getFraisLivraison(modeLivraison) {
+  /**
+   * Ce que coûte la livraison de CETTE commande — c'est-à-dire chez CE
+   * vendeur.
+   *
+   * Avant : une clé de configuration globale, et à défaut 1 000 FCFA écrits
+   * en dur. Un seul montant pour toutes les boutiques du pays, que personne
+   * ne pouvait corriger : ni le vendeur, qui paie pourtant le livreur, ni le
+   * client, qui découvrait la ligne à la caisse.
+   *
+   * Maintenant chaque vendeur fixe son tarif (`frais_livraison`), et le
+   * vendeur qui n'en a pas fixé ne facture rien : la livraison se convient
+   * avec le client, hors de la commande. Voir `fraisLivraison.service.js`
+   * — aucun montant n'est plus deviné ici.
+   */
+  static async _getFraisLivraison(modeLivraison, vendeurId) {
     if (modeLivraison === 'retrait') return 0;
-    // Frais configurables via la table config (clé 'frais_livraison'), défaut 1000 FCFA
-    try {
-      const cfg = await ConfigService.getConfig('frais_livraison');
-      if (cfg && cfg.valeur != null) return parseInt(cfg.valeur, 10) || 0;
-    } catch {
-      // ignore — on retombe sur le défaut
-    }
-    return 1000;
+    return FraisLivraisonService.montantPour(vendeurId);
   }
 
   /**
@@ -413,7 +420,7 @@ class CommandeService {
       }
 
       // 2) Calcul des montants
-      const fraisLivraison = await CommandeService._getFraisLivraison(modeLivraison);
+      const fraisLivraison = await CommandeService._getFraisLivraison(modeLivraison, vendeurId);
       const montantTotal = montantProduits + fraisLivraison;
 
       // 3) Statut initial : le vendeur décide d'abord, et le stock n'est réservé

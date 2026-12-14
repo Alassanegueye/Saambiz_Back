@@ -33,6 +33,7 @@ const PanierRelance = require('./panierRelance.model');
 const Avis = require('./avis.model');
 const PreferenceClient = require('./preferenceClient.model');
 const BoutiqueCategorie = require('./boutiqueCategorie.model');
+const FraisLivraison = require('./fraisLivraison.model');
 
 // ===================== ASSOCIATIONS EXISTANTES =====================
 
@@ -198,6 +199,11 @@ RefreshToken.belongsTo(Utilisateur, { foreignKey: 'utilisateurId', as: 'utilisat
 Utilisateur.hasOne(PreferenceClient, { foreignKey: 'utilisateurId', as: 'preferences' });
 PreferenceClient.belongsTo(Utilisateur, { foreignKey: 'utilisateurId', as: 'utilisateur' });
 
+// Frais de livraison du vendeur : une ligne au plus, d'où `hasOne`. Son
+// absence n'est pas une erreur — elle veut dire « livraison à convenir ».
+Utilisateur.hasOne(FraisLivraison, { foreignKey: 'vendeurId', as: 'fraisLivraison', onDelete: 'CASCADE' });
+FraisLivraison.belongsTo(Utilisateur, { foreignKey: 'vendeurId', as: 'vendeur' });
+
 // Lien de suivi d'une commande sans compte : rattaché à la commande qui l'a
 // fait naître, détaché si elle disparaît — le lien reste alors valable pour
 // les autres commandes de la même adresse.
@@ -215,4 +221,5 @@ module.exports = {
   VerificationEmail, BoutiqueCategorie, LienSuivi,
   Facture,
   PanierLigne, PanierRelance,
+  FraisLivraison,
 };

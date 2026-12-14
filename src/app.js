@@ -191,6 +191,7 @@ const deviceTokenRoutes = require('./routes/deviceToken.route');
 const adminManagementRoutes = require('./routes/adminManagement.route');
 const commandeRoutes = require('./routes/commandes/commande.route');
 const panierRoutes = require('./routes/panier/panier.route');
+const fraisLivraisonRoutes = require('./routes/livraison/fraisLivraison.route');
 const avisRoutes = require('./routes/avis/avis.route');
 const vitrineRoutes = require('./routes/vitrine/vitrine.route');
 const configPubliqueRoutes = require('./routes/config/configPublique.route');
@@ -251,6 +252,8 @@ apiRouter.use('/commandes', limiteParCompte, commandeRoutes);
 // Le panier conservé sur le compte : retrouvé d'un appareil à l'autre.
 apiRouter.use('/panier', limiteParCompte, panierRoutes);
 apiRouter.use('/avis', limiteParCompte, avisRoutes);
+// Ce que chaque vendeur facture pour livrer : son tarif, qu'il fixe lui-même.
+apiRouter.use('/frais-livraison', limiteParCompte, fraisLivraisonRoutes);
 apiRouter.use('/account', limiteParCompte, accountRoutes);
 apiRouter.use('/favoris', limiteParCompte, favoriRoutes);
 apiRouter.use('/messages', limiteParCompte, messageRoutes);
