@@ -426,7 +426,11 @@ class AccueilService {
     if (proches.length) {
       sections.push({
         cle: 'proches',
-        titre: 'Près de chez vous',
+        // « Près de chez vous » se mérite : si tout est hors du rayon, la
+        // liste est un repli, et le titre doit le dire.
+        titre: proches.some((b) => b.distanceKm <= RAYON_DEFAUT_KM)
+          ? 'Près de chez vous'
+          : 'Les plus proches de vous',
         type: 'boutiques',
         elements: proches,
       });
@@ -792,11 +796,16 @@ class AccueilService {
       limit: limite,
     });
 
-    return boutiques
-      .filter((b) => Number(b.get('distance')) <= rayonKm)
-      .map((b) => this._formater(b, {
-        distanceKm: Math.round(Number(b.get('distance')) * 10) / 10,
-      }));
+    const formatees = boutiques.map((b) => this._formater(b, {
+      distanceKm: Math.round(Number(b.get('distance')) * 10) / 10,
+    }));
+
+    // Repli : hors des grandes villes, la boutique la plus proche peut être
+    // à quarante kilomètres. Mieux vaut la proposer, distance affichée, que
+    // de ne rien montrer à quelqu'un qui vient d'activer sa géolocalisation.
+    // L'appelant lit les distances pour titrer la section en conséquence.
+    const dansLeRayon = formatees.filter((b) => b.distanceKm <= rayonKm);
+    return dansLeRayon.length ? dansLeRayon : formatees;
   }
 
   /** Meilleures notes, à partir d'au moins trois avis. */

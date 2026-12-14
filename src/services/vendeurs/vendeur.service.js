@@ -254,6 +254,7 @@ class VendeurService {
       if (data[field] !== undefined) safeData[field] = data[field];
     }
     VendeurService._verifierNumerosBoutique(safeData);
+    VendeurService._verifierPositionBoutique(safeData);
 
     // Uploads logo & bannière
     if (files.logo?.buffer) safeData.logo = await uploadImage(files.logo.buffer, 'boutiques');
@@ -293,6 +294,31 @@ class VendeurService {
     }
   }
 
+  /**
+   * Position de la boutique, relevée au GPS par le vendeur depuis son
+   * commerce. C'est elle qui fait vivre « Près de chez vous » : sans elle,
+   * la boutique n'apparaît dans aucune recherche par distance.
+   *
+   * Vide = position effacée. Une valeur non numérique ferait échouer
+   * l'insertion en base, une valeur hors bornes fausserait toutes les
+   * distances calculées : les deux sont refusées ici.
+   */
+  static _verifierPositionBoutique(safeData) {
+    const bornes = { latitude: 90, longitude: 180 };
+    for (const champ of ['latitude', 'longitude']) {
+      if (safeData[champ] === undefined) continue;
+      if (!String(safeData[champ] ?? '').trim()) {
+        safeData[champ] = null;
+        continue;
+      }
+      const valeur = Number(safeData[champ]);
+      if (!Number.isFinite(valeur) || Math.abs(valeur) > bornes[champ]) {
+        throw new BadRequestError(`${champ} : position invalide.`);
+      }
+      safeData[champ] = valeur;
+    }
+  }
+
   static async modifierBoutique(vendeurId, data, files = {}) {
     const boutique = await Boutique.findOne({ where: { vendeurId } });
     if (!boutique) throw new NotFoundError('Boutique introuvable');
@@ -302,6 +328,7 @@ class VendeurService {
       if (data[field] !== undefined) safeData[field] = data[field];
     }
     VendeurService._verifierNumerosBoutique(safeData);
+    VendeurService._verifierPositionBoutique(safeData);
 
     if (files.logo?.buffer) safeData.logo = await uploadImage(files.logo.buffer, 'boutiques');
     if (files.banniere?.buffer) safeData.banniere = await uploadImage(files.banniere.buffer, 'boutiques');
