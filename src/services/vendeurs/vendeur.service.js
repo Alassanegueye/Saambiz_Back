@@ -1,4 +1,4 @@
-const { Produit, Categorie, Boutique, Abonnement, Message, Paiement, Favori, Utilisateur, ProduitImage, Commande, LigneCommande } = require('../../models');
+const { Produit, Categorie, Boutique, Abonnement, Message, Paiement, Favori, Utilisateur, ProduitImage, VarianteProduit, Commande, LigneCommande } = require('../../models');
 const { niveauFidelite } = require('../../utils/fideliteClient');
 const { uploadImage, uploadDocumentPrive, deleteImage } = require('../stockage/upload.service');
 const sequelize = require('../../config/db');
@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const { BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError } = require('../../errors/AppError');
 const { normaliserTelephone, erreurTelephone } = require('../../utils/telephone');
 const { normaliserPrixDevises } = require('../../utils/devises');
+const VarianteService = require('../produits/variante.service');
 
 // Dix par page, depuis l'unique source. La copie locale de `paginate` qui
 // se trouvait plus bas prenait le `limit` de la requete sans borne haute.
@@ -73,6 +74,9 @@ class VendeurService {
       include: [
         { model: Categorie, as: 'categorie', attributes: ['id', 'nom'] },
         { model: ProduitImage, as: 'images', attributes: ['id', 'url', 'ordre'] },
+        // Sans elles, rouvrir sa fiche ferait repartir le vendeur d'un stock
+        // unique et effacerait ses déclinaisons au premier enregistrement.
+        { model: VarianteProduit, as: 'variantes', attributes: ['id', 'combinaison', 'quantite'] },
       ],
       limit: l,
       offset,
@@ -84,7 +88,7 @@ class VendeurService {
   // -------------------- AJOUTER PRODUIT --------------------
   static async ajouterProduit(vendeurId, {
     nom, description, prix, prix_promo, prix_devises, quantite, categorieId,
-    image, marque, attributs, disponible, nomVendeur
+    image, marque, attributs, disponible, variantes, nomVendeur
   }) {
     const t = await sequelize.transaction();
     try {
@@ -107,6 +111,14 @@ class VendeurService {
         quantite, image: imageUrl,
         vendeurId, categorieId, marque, attributs: attributsParsed, disponible
       }, { transaction: t });
+
+      // Stock par variante. Quand le vendeur en déclare, `quantite` n'est plus
+      // ce qu'il a tapé mais la somme des variantes : un seul nombre ne peut
+      // pas dire à la fois « 10 pièces » et « plus de XL ».
+      const posees = await VarianteService.remplacer(
+        produit.id, variantes, attributsParsed, t,
+      );
+      await VarianteService.recalculerStock(produit, posees, t);
 
       await t.commit();
 
@@ -203,6 +215,17 @@ class VendeurService {
       }
 
       await produit.update(safeUpdates, { transaction: t });
+
+      // Les variantes sont rapprochées par signature, pas effacées puis
+      // recréées : les commandes en cours gardent le lien vers la leur. Les
+      // attributs de référence sont ceux qui viennent d'être enregistrés —
+      // sinon, retirer la taille XL et ses variantes dans le même envoi
+      // serait refusé par le contrôle.
+      const posees = await VarianteService.remplacer(
+        produit.id, updates.variantes, produit.attributs, t,
+      );
+      await VarianteService.recalculerStock(produit, posees, t);
+
       await t.commit();
 
       return produit;
@@ -1244,6 +1267,22 @@ class VendeurService {
       statut: 'approuve'
     });
 
+    // Les déclinaisons suivent la copie. Sans elles, le double annoncerait le
+    // stock total de l'original sans dire qu'il n'y a plus de XL, et le
+    // vendeur revendrait exactement ce que les variantes servent à empêcher.
+    const declinaisons = await VarianteProduit.findAll({
+      where: { produitId: original.id },
+      attributes: ['combinaison', 'signature', 'quantite'],
+    });
+    if (declinaisons.length) {
+      await VarianteProduit.bulkCreate(declinaisons.map((v) => ({
+        produitId: copie.id,
+        combinaison: v.combinaison,
+        signature: v.signature,
+        quantite: v.quantite,
+      })));
+    }
+
     return { message: 'Produit dupliqué avec succès', produit: copie };
   }
 
@@ -1261,6 +1300,9 @@ class VendeurService {
       include: [
         { model: Categorie, as: 'categorie', attributes: ['id', 'nom'] },
         { model: ProduitImage, as: 'images', attributes: ['id', 'url', 'ordre'] },
+        // Sans elles, rouvrir sa fiche ferait repartir le vendeur d'un stock
+        // unique et effacerait ses déclinaisons au premier enregistrement.
+        { model: VarianteProduit, as: 'variantes', attributes: ['id', 'combinaison', 'quantite'] },
       ],
       order: [['createdAt', 'DESC']],
       limit: l,

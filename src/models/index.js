@@ -24,6 +24,7 @@ const QuestionFrequente = require('./questionFrequente.model');
 const MessageSite = require('./messageSite.model');
 const DeviceToken = require('./deviceToken.model');
 const ProduitImage = require('./produitImage.model');
+const VarianteProduit = require('./varianteProduit.model');
 const DemandeRetour = require('./demandeRetour.model');
 const AuditLog = require('./auditLog.model');
 const HistoriqueCommande = require('./historiqueCommande.model');
@@ -149,6 +150,18 @@ Permission.belongsTo(Menu, { foreignKey: 'menuId', as: 'menu' });
 Produit.hasMany(ProduitImage, { foreignKey: 'produitId', as: 'images' });
 ProduitImage.belongsTo(Produit, { foreignKey: 'produitId' });
 
+// ===================== STOCK PAR VARIANTE =====================
+// Le stock d'un produit décliné vit dans ses variantes ; `produit.quantite`
+// en est la somme, recalculée à chaque mouvement.
+
+Produit.hasMany(VarianteProduit, { foreignKey: 'produitId', as: 'variantes', onDelete: 'CASCADE' });
+VarianteProduit.belongsTo(Produit, { foreignKey: 'produitId', as: 'produit' });
+
+// Une ligne de commande garde la variante dont elle a sorti le stock, pour
+// savoir à qui le rendre en cas d'annulation.
+VarianteProduit.hasMany(LigneCommande, { foreignKey: 'varianteId', as: 'lignesCommande' });
+LigneCommande.belongsTo(VarianteProduit, { foreignKey: 'varianteId', as: 'variante' });
+
 // ===================== DEMANDES DE RETOUR / REMBOURSEMENT =====================
 
 Commande.hasMany(DemandeRetour, { foreignKey: 'commandeId', as: 'demandesRetour' });
@@ -217,7 +230,7 @@ module.exports = {
   UserOtp, Favori, Message, Promotion, Notification,
   Signalement, TokenBlacklist, RefreshToken, ConfigApp, QuestionFrequente, DeviceToken, MessageSite,
   Menu, Permission,
-  ProduitImage, DemandeRetour, AuditLog, HistoriqueCommande, Avis, PreferenceClient,
+  ProduitImage, VarianteProduit, DemandeRetour, AuditLog, HistoriqueCommande, Avis, PreferenceClient,
   VerificationEmail, BoutiqueCategorie, LienSuivi,
   Facture,
   PanierLigne, PanierRelance,

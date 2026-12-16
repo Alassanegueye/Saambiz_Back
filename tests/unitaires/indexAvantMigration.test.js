@@ -48,16 +48,37 @@ const DOSSIER_MODELES = path.join(RACINE, 'src', 'models');
  * On ne retient que `ADD COLUMN` : une colonne présente dès le `CREATE TABLE`
  * d'une migration est créée en même temps que la table, donc jamais absente
  * au moment où `sync` réconcilie les index.
+ *
+ * ── POURQUOI ON DÉCOUPE EN INSTRUCTIONS AVANT DE CHERCHER ──
+ *
+ * La première version cherchait « ALTER TABLE … ADD COLUMN » d'un seul
+ * mouvement, en laissant l'expression traverser ce qui se trouvait entre les
+ * deux. Elle se trompait donc de table dès qu'un fichier posait un
+ * `ADD CONSTRAINT` entre deux `ADD COLUMN` : le second `ALTER TABLE` était
+ * avalé par le trou, et la colonne était comptée sur la table du premier.
+ * `20261217_variantes_et_avis_produit.sql` attribuait ainsi `avis."produitId"`
+ * à `ligne_commande` — autrement dit, le garde-fou ne protégeait plus la
+ * table où la faute était justement en train d'être commise.
+ *
+ * On découpe donc sur les points-virgules, après avoir retiré les blocs
+ * `DO $$ … $$` (qui en contiennent), et chaque instruction est lue seule.
  */
 function colonnesAjouteesParMigration() {
   const parTable = new Map();
   for (const fichier of fs.readdirSync(DOSSIER_MIGRATIONS).filter((f) => f.endsWith('.sql'))) {
-    const sql = fs.readFileSync(path.join(DOSSIER_MIGRATIONS, fichier), 'utf8');
-    const motif = /ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?[\s\S]*?ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)"?/gi;
-    for (const m of sql.matchAll(motif)) {
-      const table = m[1].toLowerCase();
-      if (!parTable.has(table)) parTable.set(table, new Map());
-      parTable.get(table).set(m[2].toLowerCase(), fichier);
+    const sql = fs.readFileSync(path.join(DOSSIER_MIGRATIONS, fichier), 'utf8')
+      .replace(/DO\s*\$\$[\s\S]*?\$\$/gi, '');
+
+    for (const instruction of sql.split(';')) {
+      const tableM = instruction.match(/ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?/i);
+      if (!tableM) continue;
+      const table = tableM[1].toLowerCase();
+
+      // Une même instruction peut ajouter plusieurs colonnes.
+      for (const m of instruction.matchAll(/ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)"?/gi)) {
+        if (!parTable.has(table)) parTable.set(table, new Map());
+        parTable.get(table).set(m[1].toLowerCase(), fichier);
+      }
     }
   }
   return parTable;

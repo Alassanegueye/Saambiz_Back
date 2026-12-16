@@ -33,6 +33,10 @@ jest.mock('../../src/models', () => ({
   Utilisateur: { findByPk: jest.fn(async () => null) },
   Boutique: { findOne: jest.fn(async () => null) },
   HistoriqueCommande: { create: jest.fn(async () => ({})) },
+  // Stock par déclinaison. Aucun produit n'est décliné dans ces cas-là :
+  // la liste vide fait retomber la vente sur `produit.quantite`, comme
+  // avant les variantes.
+  VarianteProduit: { findAll: jest.fn(async () => []) },
 }));
 jest.mock('../../src/config/db', () => ({
   transaction: jest.fn(), define: jest.fn(() => ({})),

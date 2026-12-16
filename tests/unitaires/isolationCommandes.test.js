@@ -72,6 +72,9 @@ jest.mock('../../src/models', () => ({
   Utilisateur: { findByPk: jest.fn(), findOne: jest.fn() },
   Boutique: { findOne: jest.fn(), findByPk: jest.fn() },
   HistoriqueCommande: { create: jest.fn(), findAll: jest.fn() },
+  // Stock par déclinaison. Aucun produit n'est décliné ici : la liste vide
+  // fait retomber la vente sur `produit.quantite`, comme avant les variantes.
+  VarianteProduit: { findAll: jest.fn(async () => []) },
 }));
 
 jest.mock('../../src/services/notifications/notification.service', () => ({

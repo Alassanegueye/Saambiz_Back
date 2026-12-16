@@ -6,6 +6,8 @@ const {
 } = require('../../models');
 const logger = require('../../utils/logger');
 const FraisLivraisonService = require('../livraison/fraisLivraison.service');
+const VarianteService = require('../produits/variante.service');
+const { resoudreVariante } = require('../../utils/variantes');
 
 /** Au-delà, ce n'est plus un panier. Protège aussi la lecture, qui résout
  *  chaque produit : cent lignes, cent produits, une requête. */
@@ -124,6 +126,12 @@ class PanierService {
     const boutiqueDe = new Map(boutiques.map((b) => [b.vendeurId, b]));
     const vendeurDe = new Map(vendeurs.map((v) => [v.id, v]));
 
+    // Stock par déclinaison : le panier doit dire « il n'en reste que 2 en
+    // XL », pas « il en reste 40 » parce que les autres tailles sont pleines.
+    const variantesDe = await VarianteService.pourProduits(
+      lignes.map((l) => l.produitId),
+    );
+
     const items = [];
     const indisponibles = [];
 
@@ -132,7 +140,14 @@ class PanierService {
       const boutique = produit ? boutiqueDe.get(produit.vendeurId) : null;
       const vendeur = produit ? vendeurDe.get(produit.vendeurId) : null;
 
-      const motif = PanierService._motifIndisponible(produit, boutique, vendeur);
+      // La déclinaison que cette ligne vise, d'après les options choisies.
+      // `null` quand le produit n'est pas décliné, ou quand aucune variante
+      // ne correspond — on retombe alors sur le stock du produit.
+      const variante = produit
+        ? resoudreVariante(variantesDe.get(produit.id) || [], ligne.options)
+        : null;
+
+      const motif = PanierService._motifIndisponible(produit, boutique, vendeur, variante);
       if (motif) {
         indisponibles.push({
           cle: ligne.cle,
@@ -148,7 +163,10 @@ class PanierService {
       // La quantité demandée ne peut pas dépasser le stock : elle est rabotée
       // ici plutôt qu'au paiement, où le client aurait déjà choisi son mode
       // de livraison et saisi son adresse.
-      const quantite = Math.max(1, Math.min(ligne.quantite, produit.quantite));
+      const stock = variante
+        ? Math.max(0, parseInt(variante.quantite, 10) || 0)
+        : produit.quantite;
+      const quantite = Math.max(1, Math.min(ligne.quantite, stock));
 
       items.push({
         cle: ligne.cle,
@@ -167,7 +185,7 @@ class PanierService {
         options: ligne.options || {},
         quantite,
         quantiteDemandee: ligne.quantite,
-        stock: produit.quantite,
+        stock,
         sousTotal: prix * quantite,
       });
     }
@@ -181,12 +199,15 @@ class PanierService {
   }
 
   /** Pourquoi une ligne ne peut pas être commandée, ou null si elle le peut. */
-  static _motifIndisponible(produit, boutique, vendeur) {
+  static _motifIndisponible(produit, boutique, vendeur, variante = null) {
     if (!produit) return 'retire';
     if (produit.statut !== 'approuve') return 'retire';
     if (vendeur && (vendeur.compteSupprime || vendeur.statut !== 'actif')) return 'boutique_fermee';
     if (boutique && boutique.statut !== 'actif') return 'boutique_fermee';
     if (!produit.disponible) return 'indisponible';
+    // La déclinaison choisie prime sur le total : le boubou se vend encore,
+    // mais plus en XL, et c'est du XL que cette ligne parle.
+    if (variante) return Number(variante.quantite) <= 0 ? 'rupture' : null;
     if (Number(produit.quantite) <= 0) return 'rupture';
     return null;
   }

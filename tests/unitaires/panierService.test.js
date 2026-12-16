@@ -31,6 +31,10 @@ jest.mock('../../src/models', () => ({
   // Les frais de livraison du vendeur voyagent avec chaque ligne depuis que
   // chaque boutique fixe les siens.
   FraisLivraison: { findAll: jest.fn(async () => []) },
+  // Stock par déclinaison : le panier interroge les variantes pour dire
+  // « il n'en reste que 2 en XL » plutôt que le total du produit. Aucun
+  // produit n'est décliné dans ces cas-là, d'où la liste vide.
+  VarianteProduit: { findAll: jest.fn(async () => []) },
 }));
 
 const { Op } = require('sequelize');

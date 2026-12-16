@@ -14,6 +14,8 @@ const { paginate, metaPagination } = require('../../utils/paginate');
 const { paiementEnLigneActif } = require('../../config/security');
 const FactureService = require('../facture/facture.service');
 const PanierService = require('../panier/panier.service');
+const VarianteService = require('../produits/variante.service');
+const { resoudreVariante, stockTotal } = require('../../utils/variantes');
 
 /**
  * Un montant tel qu'on le lit sur un écran verrouillé : « 5 500 FCFA ».
@@ -205,16 +207,56 @@ class CommandeService {
       lignes.map((l) => l.produitId),
       transaction,
     );
+    // Toujours après les produits, et toujours triées par identifiant : deux
+    // ventes simultanées prennent leurs verrous dans le même ordre, donc
+    // jamais en croix.
+    const variantesParProduit = await VarianteService.verrouiller(
+      lignes.map((l) => l.produitId), transaction,
+    );
 
     // Produits qui tombent à zéro pendant cette vente : le vendeur doit
     // l'apprendre, et il faut attendre le commit pour le lui dire.
     const epuises = [];
+    // Déclinaisons tombées à zéro alors que le produit, lui, se vend encore :
+    // « plus de XL » n'est pas « plus de boubous », et le vendeur qui ne lit
+    // que la seconde phrase ne saura jamais quelle taille recommander.
+    const declinaisonsEpuisees = [];
+    const aRecalculer = new Set();
 
     for (const ligne of lignes) {
       if (!ligne.produitId) continue;
       const produit = produits.get(ligne.produitId);
       if (!produit) continue;
 
+      const declinaisons = variantesParProduit.get(produit.id) || [];
+      const variante = ligne.varianteId
+        ? declinaisons.find((v) => v.id === ligne.varianteId)
+        : null;
+
+      if (variante) {
+        if (!forcer && variante.quantite < ligne.quantite) {
+          throw new BadRequestError(
+            `Stock insuffisant pour "${produit.nom} (${VarianteService.libelle(variante.combinaison)})"`
+            + ` (reste ${variante.quantite}).`,
+          );
+        }
+        variante.quantite = Math.max(0, variante.quantite - ligne.quantite);
+        await variante.save({ transaction });
+        aRecalculer.add(produit.id);
+        if (variante.quantite === 0 && !forcer) {
+          declinaisonsEpuisees.push(
+            `${produit.nom} (${VarianteService.libelle(variante.combinaison)})`,
+          );
+        }
+        continue;
+      }
+
+      // Produit sans variante — et aussi les commandes passées AVANT que le
+      // vendeur n'en déclare : leur ligne ne porte pas d'identifiant de
+      // déclinaison, et il n'y a rien à deviner. Le total du produit est
+      // alors décrémenté directement. Le compte des variantes s'en trouve
+      // momentanément plus haut que le total ; la prochaine vente ou la
+      // prochaine saisie du vendeur le recale.
       if (!forcer && produit.quantite < ligne.quantite) {
         throw new BadRequestError(`Stock insuffisant pour "${produit.nom}" (reste ${produit.quantite}).`);
       }
@@ -222,6 +264,19 @@ class CommandeService {
       produit.quantite = Math.max(0, produit.quantite - ligne.quantite);
       // Une commande du vendeur ne met pas son produit hors ligne : c'est lui
       // qui décide de l'interrupteur « En ligne ».
+      if (produit.quantite === 0 && !forcer) {
+        produit.disponible = false;
+        epuises.push(produit.nom);
+      }
+      await produit.save({ transaction });
+    }
+
+    // `produit.quantite` reste la somme des variantes : c'est lui que lisent
+    // le catalogue, les filtres « en stock » et la vitrine.
+    for (const produitId of aRecalculer) {
+      const produit = produits.get(produitId);
+      if (!produit) continue;
+      produit.quantite = stockTotal(variantesParProduit.get(produitId) || []);
       if (produit.quantite === 0 && !forcer) {
         produit.disponible = false;
         epuises.push(produit.nom);
@@ -241,6 +296,32 @@ class CommandeService {
         CommandeService._prevenirStockEpuise(commande.vendeurId, epuises).catch(echecIgnore('alerte stock épuisé'))
       );
     }
+    // Une déclinaison épuisée sur un produit qui se vend encore : pas de mise
+    // hors ligne, juste l'information. Elle n'est envoyée que si le produit
+    // lui-même n'est pas déjà annoncé en rupture — sinon le vendeur lirait
+    // deux fois la même nouvelle.
+    if (declinaisonsEpuisees.length && !epuises.length && transaction) {
+      transaction.afterCommit(() =>
+        CommandeService._prevenirDeclinaisonEpuisee(commande.vendeurId, declinaisonsEpuisees)
+          .catch(echecIgnore('alerte déclinaison épuisée'))
+      );
+    }
+  }
+
+  /** « Boubou wax (XL / Écru) : plus de stock » — le produit, lui, reste en vente. */
+  static async _prevenirDeclinaisonEpuisee(vendeurId, noms) {
+    if (!vendeurId || !noms.length) return;
+    const liste = noms.slice(0, 3).join(', ');
+    const reste = noms.length - 3;
+
+    await NotificationService.creerNotification({
+      utilisateurId: vendeurId,
+      titre: noms.length > 1 ? 'Déclinaisons épuisées' : 'Déclinaison épuisée',
+      message: `${liste}${reste > 0 ? ` et ${reste} autre${reste > 1 ? 's' : ''}` : ''} : `
+        + 'plus de stock. Le produit reste en vente dans ses autres déclinaisons.',
+      type: 'systeme',
+      data: { ecran: 'mes_produits', pourVendeur: true },
+    });
   }
 
   /** « Robe wax est en rupture » : le vendeur remet du stock, ou pas. */
@@ -273,11 +354,33 @@ class CommandeService {
       lignes.map((l) => l.produitId),
       transaction,
     );
+    const variantesParProduit = await VarianteService.verrouiller(
+      lignes.map((l) => l.produitId), transaction,
+    );
+
+    const aRecalculer = new Set();
 
     for (const ligne of lignes) {
       if (!ligne.produitId) continue;
       const produit = produits.get(ligne.produitId);
       if (!produit) continue;
+
+      // Le stock revient à la déclinaison qui l'avait sorti, et c'est bien
+      // pour cela que la ligne garde son identifiant : la retrouver depuis
+      // les options la ferait atterrir ailleurs dès que le vendeur a
+      // renommé une taille entre-temps.
+      const variante = ligne.varianteId
+        ? (variantesParProduit.get(produit.id) || []).find((v) => v.id === ligne.varianteId)
+        : null;
+      if (variante) {
+        variante.quantite += ligne.quantite;
+        await variante.save({ transaction });
+        aRecalculer.add(produit.id);
+        if (produit.statut === 'approuve') produit.disponible = true;
+        await produit.save({ transaction });
+        continue;
+      }
+
       produit.quantite += ligne.quantite;
       // Le retour de stock remet en ligne ce que la rupture avait retiré —
       // mais il n'a pas à défaire une décision de modération. Sans le
@@ -287,6 +390,13 @@ class CommandeService {
       if (produit.quantite > 0 && produit.statut === 'approuve') {
         produit.disponible = true;
       }
+      await produit.save({ transaction });
+    }
+
+    for (const produitId of aRecalculer) {
+      const produit = produits.get(produitId);
+      if (!produit) continue;
+      produit.quantite = stockTotal(variantesParProduit.get(produitId) || []);
       await produit.save({ transaction });
     }
 
@@ -341,10 +451,16 @@ class CommandeService {
         items.map((i) => i.produitId),
         t,
       );
+      // Après les produits, jamais avant : l'ordre des verrous est le même
+      // partout, donc deux commandes simultanées ne se bloquent pas en croix.
+      const variantesParProduit = await VarianteService.verrouiller(
+        items.map((i) => i.produitId), t,
+      );
 
-      // Quantité déjà demandée par produit dans CE panier. Sans ce cumul, un
-      // même produit présent sur deux lignes (2 + 2 pour un stock de 3)
-      // passait le contrôle ligne par ligne et le stock devenait négatif.
+      // Quantité déjà demandée dans CE panier, par produit ou par déclinaison.
+      // Sans ce cumul, un même article présent sur deux lignes (2 + 2 pour un
+      // stock de 3) passait le contrôle ligne par ligne et le stock devenait
+      // négatif.
       const dejaDemande = new Map();
 
       for (const item of items) {
@@ -372,11 +488,35 @@ class CommandeService {
         // produit hors ligne ou en rupture de stock — il sait ce qu'il a.
         const saisieVendeur = origine === 'dashboard';
         if (!saisieVendeur && !produit.disponible) throw new BadRequestError(`Le produit "${produit.nom}" n'est pas disponible.`);
-        const cumul = (dejaDemande.get(produit.id) || 0) + quantite;
-        if (!saisieVendeur && produit.quantite < cumul) {
-          throw new BadRequestError(`Stock insuffisant pour "${produit.nom}" (reste ${produit.quantite}).`);
+
+        // STOCK PAR VARIANTE. Un boubou décliné en S/M/L/XL et quatre
+        // couleurs n'a pas un stock mais seize : c'est le compteur de la
+        // déclinaison choisie qui décide, pas le total du produit. Sans cela,
+        // le client achetait le XL rouge qu'il n'y avait plus, payait, et la
+        // commande finissait annulée.
+        const declinaisons = variantesParProduit.get(produit.id) || [];
+        let variante = null;
+        if (declinaisons.length) {
+          variante = resoudreVariante(declinaisons, item.options);
+          // Le vendeur qui saisit au comptoir sait ce qu'il a : on ne lui
+          // impose pas de choisir une déclinaison déclarée.
+          if (!variante && !saisieVendeur) {
+            throw new BadRequestError(
+              `Choisissez une déclinaison de « ${produit.nom} » (taille, couleur…) avant de commander.`,
+            );
+          }
         }
-        dejaDemande.set(produit.id, cumul);
+
+        const cleStock = variante ? `v:${variante.id}` : `p:${produit.id}`;
+        const stock = variante ? variante.quantite : produit.quantite;
+        const cumul = (dejaDemande.get(cleStock) || 0) + quantite;
+        if (!saisieVendeur && stock < cumul) {
+          const quoi = variante
+            ? `${produit.nom} (${VarianteService.libelle(variante.combinaison)})`
+            : produit.nom;
+          throw new BadRequestError(`Stock insuffisant pour "${quoi}" (reste ${stock}).`);
+        }
+        dejaDemande.set(cleStock, cumul);
 
         // Une commande = un seul vendeur (on refuse le panier multi-boutiques)
         if (vendeurId === null) {
@@ -400,6 +540,10 @@ class CommandeService {
 
         lignesData.push({
           produitId: produit.id,
+          // `options` dit ce que le client a choisi ; `varianteId` dit à quel
+          // compteur la vente est imputée, pour savoir à qui rendre le stock
+          // si la commande est annulée.
+          varianteId: variante ? variante.id : null,
           nomProduit: produit.nom,
           imageProduit: produit.image,
           prixUnitaire,

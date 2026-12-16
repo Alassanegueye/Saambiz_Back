@@ -82,6 +82,9 @@ jest.mock('../../src/models', () => ({
   HistoriqueCommande: { create: jest.fn() },
   Paiement: { findAll: jest.fn(), count: jest.fn(), sum: jest.fn() },
   Signalement: { findAll: jest.fn(), findByPk: jest.fn(), count: jest.fn() },
+  // Le retour de stock passe désormais par les déclinaisons. Vide ici :
+  // aucun des produits de ce test n'est décliné.
+  VarianteProduit: { findAll: jest.fn(async () => []) },
 }));
 
 // `AdminService._prevenir` enchaîne un `.catch` sur le retour de
