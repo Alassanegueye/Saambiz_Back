@@ -24,7 +24,14 @@ const tailles = v('tailles', 'Tailles', 'Ex. S, M, L, XL');
 // Les vêtements proposent les tailles courantes à cocher ; le vendeur peut
 // toujours taper la sienne (« 46 », « Taille unique »).
 const taillesVetements = { ...tailles, options: ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL', '6XL'] };
-const couleurs = v('couleurs', 'Couleurs', 'Ex. Noir, Blanc, Rouge');
+// Les couleurs ont leur propre type : le vendeur choisit une teinte dans le
+// nuancier et la nomme, au lieu de taper « Noir, Blanc, Rouge ». C'est ce qui
+// permet de montrer la couleur, et non seulement de l'écrire. Voir
+// services/categories/specifications.js (nettoyerCouleurs) et utils/nuancier.
+// `libre` n'a pas de sens ici : le nuancier est ouvert par nature, et le
+// vendeur peut toujours choisir « Autre couleur ». Même forme que celle que
+// le tableau de bord admin envoie.
+const couleurs = { cle: 'couleurs', libelle: 'Couleurs', type: 'couleurs', options: [] };
 
 const SPECIFICATIONS_CATEGORIES = {
   // Le tissu n'est plus une case des vêtements : il a sa propre catégorie.

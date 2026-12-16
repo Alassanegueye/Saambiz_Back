@@ -117,6 +117,26 @@ class CatalogueService {
     for (const [cle, valeur] of Object.entries(p.attributs || {})) {
       const libelle = libelles[cle] || cle;
       if (Array.isArray(valeur)) {
+        // Les couleurs sont des objets `{ code, nom }`, pas des textes :
+        // `String(objet)` rendait « [object Object] », et c'est ce que
+        // l'acheteur aurait lu. `valeurs` garde les NOMS — c'est ce que le
+        // client choisit, ce qui part dans le panier et ce que le vendeur
+        // lit sur sa commande — et `teintes` porte les codes à côté, pour
+        // les pastilles. Une application qui ignore `teintes` affiche donc
+        // les noms, comme avant.
+        const couleurs = valeur.filter((x) => x && typeof x === 'object');
+        if (couleurs.length) {
+          const valeurs = couleurs.map((c) => String(c.nom || c.code || '')).filter(Boolean);
+          if (valeurs.length) {
+            options.push({
+              cle,
+              libelle,
+              valeurs,
+              teintes: couleurs.map((c) => c.code || null),
+            });
+          }
+          continue;
+        }
         const valeurs = valeur.map(String).filter(Boolean);
         if (valeurs.length) options.push({ cle, libelle, valeurs });
       } else if (valeur !== null && valeur !== '' && valeur !== false) {
