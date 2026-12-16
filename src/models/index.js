@@ -195,13 +195,17 @@ Produit.hasMany(PanierLigne, { foreignKey: 'produitId', as: 'lignesPanier', onDe
 Utilisateur.hasMany(AuditLog, { foreignKey: 'adminId', as: 'auditLogs' });
 AuditLog.belongsTo(Utilisateur, { foreignKey: 'adminId', as: 'admin' });
 
-// ===================== AVIS (NOTATION BOUTIQUE) =====================
+// ===================== AVIS (NOTATION BOUTIQUE ET PRODUIT) =====================
 
 Utilisateur.hasMany(Avis, { foreignKey: 'acheteurId', as: 'avis' });
 Avis.belongsTo(Utilisateur, { foreignKey: 'acheteurId', as: 'acheteur' });
 
 Boutique.hasMany(Avis, { foreignKey: 'boutiqueId', as: 'avis' });
 Avis.belongsTo(Boutique, { foreignKey: 'boutiqueId', as: 'boutique' });
+
+// Avis portant sur un produit précis (`produitId` renseigné).
+Produit.hasMany(Avis, { foreignKey: 'produitId', as: 'avis', onDelete: 'CASCADE' });
+Avis.belongsTo(Produit, { foreignKey: 'produitId', as: 'produit' });
 
 // Sessions : un utilisateur peut être connecté sur plusieurs appareils,
 // dans la limite du plafond fixé par refreshTokenConfig.

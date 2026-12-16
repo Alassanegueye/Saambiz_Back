@@ -142,6 +142,10 @@ describe('Index des modèles contre colonnes de migration', () => {
     expect(ajoutees.size).toBeGreaterThan(0);
     expect(declares.length).toBeGreaterThan(0);
     expect(ajoutees.get('refresh_token')?.has('famille')).toBe(true);
+    // Et la colonne qui avait mis le découpage en défaut est bien rendue à sa
+    // table : sans ce contrôle, la correction ci-dessus pourrait repartir
+    // sans que rien ne le dise.
+    expect(ajoutees.get('avis')?.has('produitid')).toBe(true);
   });
 
   it('aucun index de modèle ne porte sur une colonne ajoutée par migration', () => {
