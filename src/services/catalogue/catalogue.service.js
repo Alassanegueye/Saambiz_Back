@@ -6,6 +6,8 @@ const { NotFoundError } = require('../../errors/AppError');
 const CategorieService = require('../categories/categorie.service');
 const choisirDansTable = require('../../utils/choixDansTable');
 const rechercheFloue = require('./rechercheFloue');
+const VarianteService = require('../produits/variante.service');
+const AvisService = require('../avis/avis.service');
 
 /**
  * Catalogue public : ce que voit un client, connecté ou non.
@@ -91,7 +93,7 @@ class CatalogueService {
   }
 
   /** Forme unique d'un produit côté client. */
-  static _formater(produit, { boutique, promotion, specifications } = {}) {
+  static _formater(produit, { boutique, promotion, specifications, variantes, note } = {}) {
     const p = produit.toJSON ? produit.toJSON() : produit;
     const prix = nombre(p.prix) || 0;
 
@@ -164,6 +166,14 @@ class CatalogueService {
       stock: p.quantite ?? 0,
       enRupture: p.disponible !== false && (p.quantite ?? 0) <= 0,
       options,
+      // STOCK PAR DÉCLINAISON. `null` quand le vendeur n'en déclare pas : la
+      // fiche se comporte alors exactement comme avant. Sinon, `variantes`
+      // porte le compte de chaque combinaison et `stockParValeur` dit, pour
+      // chaque valeur proposée, ce qu'il en reste — c'est ce qui permet de
+      // barrer « XL » au lieu de laisser le client le découvrir au paiement.
+      ...(VarianteService.formaterPourFiche(p.attributs, variantes) || {
+        variantes: null, stockParValeur: null,
+      }),
       caracteristiques,
       categorie: p.categorie ? { id: p.categorie.id, nom: p.categorie.nom, slug: p.categorie.slug, icone: p.categorie.icone } : null,
       categorieId: p.categorieId,
@@ -178,6 +188,11 @@ class CatalogueService {
         verifiee: b.vendeur?.statutValidation === 'approuve',
       } : null,
       nombreVentes: p.nombre_ventes || 0,
+      // Avis sur CE produit — pas sur la boutique : les deux notes sont
+      // comptées à part (voir `avis.service.js`). Zéro quand personne ne
+      // s'est encore prononcé, et l'application n'affiche alors pas d'étoiles.
+      note: note ? note.moyenne : 0,
+      nombreAvis: note ? note.total : 0,
       vues: p.vues || 0,
       nouveau: p.createdAt ? (Date.now() - new Date(p.createdAt).getTime()) < 14 * 864e5 : false,
     };
@@ -185,14 +200,20 @@ class CatalogueService {
 
   /** Complète une liste de produits (boutiques, promotions) puis la formate. */
   static async _enrichir(produits) {
-    const [boutiques, promos] = await Promise.all([
+    // Quatre requêtes par PAGE, jamais par produit : c'est la page la plus
+    // consultée de l'application.
+    const [boutiques, promos, variantes, notes] = await Promise.all([
       this._boutiquesParVendeur([...new Set(produits.map((p) => p.vendeurId))]),
       this._promotionsEnCours(produits.map((p) => p.id)),
+      VarianteService.pourProduits(produits.map((p) => p.id)),
+      AvisService.moyennesPourProduits(produits.map((p) => p.id)),
     ]);
     return produits.map((p) => this._formater(p, {
       boutique: boutiques.get(p.vendeurId),
       promotion: promos.get(p.id),
       specifications: p.categorie?.specifications,
+      variantes: variantes.get(p.id),
+      note: notes.get(p.id),
     }));
   }
 
