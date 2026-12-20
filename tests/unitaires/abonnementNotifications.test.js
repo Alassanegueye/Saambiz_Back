@@ -128,3 +128,127 @@ describe('Les rappels d’expiration', () => {
     expect(mockCreerNotification).toHaveBeenCalledTimes(2);
   });
 });
+
+/**
+ * L'interrupteur RAPPELS_ABONNEMENT.
+ *
+ * Posé dans le .env du serveur pour la phase de test : les vendeurs sont alors
+ * des testeurs sur un essai gratuit, et « Renouvelez votre abonnement pour
+ * continuer à vendre » n'a aucun sens pour eux.
+ *
+ * Le dernier test de ce bloc est le plus important : l'interrupteur ne couvre
+ * QUE les rappels. Qu'il fasse taire l'expiration elle-même serait un défaut
+ * silencieux — des abonnements qui ne finissent jamais, et des boutiques qui
+ * restent en vente sans payer.
+ */
+describe('L’interrupteur des rappels', () => {
+  const { Abonnement } = require('../../src/models');
+  const logger = require('../../src/utils/logger');
+  const valeurInitiale = process.env.RAPPELS_ABONNEMENT;
+
+  afterEach(() => {
+    if (valeurInitiale === undefined) delete process.env.RAPPELS_ABONNEMENT;
+    else process.env.RAPPELS_ABONNEMENT = valeurInitiale;
+  });
+
+  test('à `false`, aucun rappel ne part — ni e-mail, ni notification', async () => {
+    process.env.RAPPELS_ABONNEMENT = 'false';
+
+    await expireAbonnements();
+    await vider();
+
+    expect(mockEmailExpiration).not.toHaveBeenCalled();
+    expect(mockCreerNotification).not.toHaveBeenCalled();
+  });
+
+  test('à `true`, les rappels partent', async () => {
+    process.env.RAPPELS_ABONNEMENT = 'true';
+
+    await expireAbonnements();
+    await vider();
+
+    expect(mockEmailExpiration).toHaveBeenCalledTimes(2);
+    expect(mockCreerNotification).toHaveBeenCalledTimes(2);
+  });
+
+  test('absente, les rappels partent : le comportement d’avant', async () => {
+    // Poser l'interrupteur ne doit RIEN changer tant que personne ne l'a
+    // réglé — sinon un déploiement couperait les rappels sans qu'on l'ait
+    // demandé.
+    delete process.env.RAPPELS_ABONNEMENT;
+
+    await expireAbonnements();
+    await vider();
+
+    expect(mockEmailExpiration).toHaveBeenCalledTimes(2);
+  });
+
+  test('tolère la casse et les espaces', async () => {
+    // Une valeur recopiée à la main dans un .env porte souvent une majuscule
+    // ou un espace de fin. « FALSE » doit couper comme « false ».
+    process.env.RAPPELS_ABONNEMENT = '  FALSE ';
+
+    await expireAbonnements();
+    await vider();
+
+    expect(mockEmailExpiration).not.toHaveBeenCalled();
+  });
+
+  test('une valeur illisible envoie quand même, et le dit dans les journaux', async () => {
+    // Le sens du doute est choisi : un rappel de trop se corrige en une ligne
+    // de .env, un rappel manquant ferme une boutique sans avertir personne.
+    // Reste que la faute de frappe doit se voir.
+    process.env.RAPPELS_ABONNEMENT = 'fasle';
+
+    await expireAbonnements();
+    await vider();
+
+    expect(mockEmailExpiration).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('RAPPELS_ABONNEMENT="fasle"'),
+    );
+  });
+
+  test('une valeur vide envoie aussi', async () => {
+    // `RAPPELS_ABONNEMENT=` sans rien derrière : la ligne existe, la valeur
+    // non. Ce n'est pas un « non », c'est un oubli.
+    process.env.RAPPELS_ABONNEMENT = '';
+
+    await expireAbonnements();
+    await vider();
+
+    expect(mockEmailExpiration).toHaveBeenCalledTimes(2);
+  });
+
+  test('rappels coupés, les abonnements échus expirent quand même', async () => {
+    process.env.RAPPELS_ABONNEMENT = 'false';
+    mockAbonnementFindAll
+      .mockReset()
+      .mockResolvedValue([
+        { id: 'abo-fini', dateFin: new Date('2026-01-01'), utilisateur: VENDEUR },
+      ]);
+
+    await expireAbonnements();
+    await vider();
+
+    // Le passage à `expire` a bien eu lieu…
+    expect(Abonnement.update).toHaveBeenCalledWith(
+      { statut: 'expire' },
+      expect.objectContaining({ where: expect.objectContaining({ statut: 'actif' }) }),
+    );
+    // …et le vendeur a été prévenu que sa boutique venait de fermer. Ce
+    // message-là n'est pas un rappel commercial : sans lui, il découvrirait le
+    // blocage en essayant de vendre.
+    expect(mockCreerNotification).toHaveBeenCalledTimes(1);
+    expect(mockCreerNotification.mock.calls[0][0].titre).toBe('Abonnement expiré');
+    // Et aucun rappel, lui, n'est parti.
+    expect(mockEmailExpiration).not.toHaveBeenCalled();
+  });
+
+  test('`rappelsActifs` est exposé, pour être lu sans lancer le job', () => {
+    process.env.RAPPELS_ABONNEMENT = 'false';
+    expect(expireAbonnements.rappelsActifs()).toBe(false);
+    process.env.RAPPELS_ABONNEMENT = 'true';
+    expect(expireAbonnements.rappelsActifs()).toBe(true);
+  });
+});
