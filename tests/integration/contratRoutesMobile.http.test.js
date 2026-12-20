@@ -21,7 +21,7 @@
  * Les deux adresses sont couvertes : `/saambiz/v1` (référence) et `/saambiz`
  * (alias historique, encore appelé par les applications installées).
  *
- * 141 routes, dont 115 protégées.
+ * 152 routes, dont 124 protégées.
  */
 
 const request = require('supertest');
@@ -63,6 +63,7 @@ const ROUTES = [
   { methode: 'POST', chemin: '/auth/code-acces/verifier', url: '/auth/code-acces/verifier', protegee: true },
   { methode: 'POST', chemin: '/auth/inscription/envoyer-code', url: '/auth/inscription/envoyer-code', protegee: false },
   { methode: 'POST', chemin: '/auth/inscription/verifier-code', url: '/auth/inscription/verifier-code', protegee: false },
+  { methode: 'POST', chemin: '/auth/localiser', url: '/auth/localiser', protegee: false },
   { methode: 'POST', chemin: '/auth/login', url: '/auth/login', protegee: false },
   { methode: 'POST', chemin: '/auth/logout', url: '/auth/logout', protegee: true },
   { methode: 'POST', chemin: '/auth/refresh', url: '/auth/refresh', protegee: false },
@@ -75,6 +76,9 @@ const ROUTES = [
   { methode: 'DELETE', chemin: '/avis/boutique/:boutiqueId', url: '/avis/boutique/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
   { methode: 'GET', chemin: '/avis/boutique/:boutiqueId', url: '/avis/boutique/3f6c1c2e-0000-4000-8000-000000000000', protegee: false },
   { methode: 'GET', chemin: '/avis/boutique/:boutiqueId/mon-avis', url: '/avis/boutique/3f6c1c2e-0000-4000-8000-000000000000/mon-avis', protegee: true },
+  { methode: 'DELETE', chemin: '/avis/produit/:produitId', url: '/avis/produit/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
+  { methode: 'GET', chemin: '/avis/produit/:produitId', url: '/avis/produit/3f6c1c2e-0000-4000-8000-000000000000', protegee: false },
+  { methode: 'GET', chemin: '/avis/produit/:produitId/mon-avis', url: '/avis/produit/3f6c1c2e-0000-4000-8000-000000000000/mon-avis', protegee: true },
   { methode: 'GET', chemin: '/catalogue/boutiques', url: '/catalogue/boutiques', protegee: false },
   { methode: 'GET', chemin: '/catalogue/boutiques/:id', url: '/catalogue/boutiques/3f6c1c2e-0000-4000-8000-000000000000', protegee: false },
   { methode: 'GET', chemin: '/catalogue/produits', url: '/catalogue/produits', protegee: false },
@@ -104,6 +108,9 @@ const ROUTES = [
   { methode: 'DELETE', chemin: '/favoris/:boutiqueId', url: '/favoris/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
   { methode: 'PATCH', chemin: '/favoris/:boutiqueId/cloche', url: '/favoris/3f6c1c2e-0000-4000-8000-000000000000/cloche', protegee: true },
   { methode: 'GET', chemin: '/favoris/:boutiqueId/statut', url: '/favoris/3f6c1c2e-0000-4000-8000-000000000000/statut', protegee: true },
+  { methode: 'GET', chemin: '/frais-livraison', url: '/frais-livraison', protegee: true },
+  { methode: 'POST', chemin: '/frais-livraison', url: '/frais-livraison', protegee: true },
+  { methode: 'PUT', chemin: '/frais-livraison', url: '/frais-livraison', protegee: true },
   { methode: 'POST', chemin: '/messages', url: '/messages', protegee: true },
   { methode: 'PUT', chemin: '/messages/:messageId/lire', url: '/messages/3f6c1c2e-0000-4000-8000-000000000000/lire', protegee: true },
   { methode: 'GET', chemin: '/messages/:userId', url: '/messages/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
@@ -116,13 +123,17 @@ const ROUTES = [
   { methode: 'PUT', chemin: '/notifications/:id/lire', url: '/notifications/3f6c1c2e-0000-4000-8000-000000000000/lire', protegee: true },
   { methode: 'GET', chemin: '/notifications/non-lues', url: '/notifications/non-lues', protegee: true },
   { methode: 'PUT', chemin: '/notifications/toutes-lues', url: '/notifications/toutes-lues', protegee: true },
-  { methode: 'GET', chemin: '/panier', url: '/panier', protegee: true },
-  { methode: 'PUT', chemin: '/panier', url: '/panier', protegee: true },
-  { methode: 'DELETE', chemin: '/panier', url: '/panier', protegee: true },
-  { methode: 'POST', chemin: '/panier/fusion', url: '/panier/fusion', protegee: true },
   { methode: 'GET', chemin: '/paiement', url: '/paiement', protegee: true },
   { methode: 'GET', chemin: '/paiement/:paiementId', url: '/paiement/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
   { methode: 'POST', chemin: '/paiement/payer', url: '/paiement/payer', protegee: true },
+  { methode: 'DELETE', chemin: '/panier', url: '/panier', protegee: true },
+  { methode: 'GET', chemin: '/panier', url: '/panier', protegee: true },
+  { methode: 'PUT', chemin: '/panier', url: '/panier', protegee: true },
+  { methode: 'POST', chemin: '/panier/fusion', url: '/panier/fusion', protegee: true },
+  { methode: 'GET', chemin: '/portefeuille', url: '/portefeuille', protegee: true },
+  { methode: 'GET', chemin: '/portefeuille/mouvements', url: '/portefeuille/mouvements', protegee: true },
+  { methode: 'GET', chemin: '/portefeuille/versements', url: '/portefeuille/versements', protegee: true },
+  { methode: 'POST', chemin: '/portefeuille/versements', url: '/portefeuille/versements', protegee: true },
   { methode: 'GET', chemin: '/prix-abonnement', url: '/prix-abonnement', protegee: false },
   { methode: 'GET', chemin: '/promotions', url: '/promotions', protegee: true },
   { methode: 'POST', chemin: '/promotions', url: '/promotions', protegee: true },
@@ -171,39 +182,6 @@ const ROUTES = [
   { methode: 'GET', chemin: '/vendeur/vitrine/secteurs', url: '/vendeur/vitrine/secteurs', protegee: true },
 ];
 
-/**
- * « Cette route est-elle montée ? » ne se prouve PAS par « le statut n'est pas
- * 404 ».
- *
- * Quatre routes publiques du catalogue — `/catalogue/boutiques/:id`,
- * `/catalogue/produits/:id`, `/categories/:id`, `/categories/:id/boutiques` —
- * cherchent une ligne par identifiant et répondent LÉGITIMEMENT 404 quand elle
- * n'existe pas. Pour elles, un 404 correct était indistinguable d'une route
- * absente, et ce test ne passait que parce qu'aucune base n'est joignable en
- * test : le gestionnaire échouait plus tôt, en 500.
- *
- * Or `src/config/db.js` retombe sur `localhost:5432` quand `DB_HOST` est
- * absent. Sur une machine où un PostgreSQL écoute — celle d'un développeur —
- * la requête aboutit parfois, trouve zéro ligne, et rend 404 : le test tombait
- * alors de façon intermittente, au rythme des connexions qui obtenaient leur
- * place dans le pool. Vérifié en pointant la suite sur une base réelle vide :
- * huit assertions tombaient d'un coup, toutes ici.
- *
- * Le discriminant est la FORME de la réponse, pas son statut :
- *
- *   - route ABSENTE  → 404 `text/html`, le 404 nu d'Express (`app.js` n'a
- *     aucun attrape-tout), donc aucun champ `success` ;
- *   - route MONTÉE   → réponse applicative passée par `errorHandler`, qui
- *     renvoie toujours `{ success: false, message }` en JSON.
- *
- * Un 404 applicatif prouve donc qu'un gestionnaire a répondu — c'est-à-dire
- * que la route est bien montée, ce que ce test cherche à établir.
- */
-function routeMontee(res) {
-  if (res.status !== 404) return true;
-  return res.body?.success === false;
-}
-
 /** Envoie la requête sans jeton. */
 function appeler(base, route) {
   const agent = request(app);
@@ -213,8 +191,8 @@ function appeler(base, route) {
 
 describe('Contrat des routes mobiles', () => {
   it('l\'inventaire couvre bien toutes les routes attendues', () => {
-    expect(ROUTES).toHaveLength(141);
-    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(115);
+    expect(ROUTES).toHaveLength(152);
+    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(124);
   });
 
   describe.each(['/saambiz/v1', '/saambiz'])('adresse %s', (base) => {
@@ -222,10 +200,7 @@ describe('Contrat des routes mobiles', () => {
       '%s est montée',
       async (_nom, route) => {
         const res = await appeler(base, route);
-
-        // Voir `routeMontee` : un 404 applicatif est la preuve qu'un
-        // gestionnaire a répondu ; seul le 404 nu d'Express dit « absente ».
-        expect(routeMontee(res)).toBe(true);
+        expect(res.status).not.toBe(404);
       },
     );
   });

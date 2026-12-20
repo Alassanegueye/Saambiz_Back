@@ -4,6 +4,7 @@ const ConfigService = require('../../services/config/config.service');
 const formatUser = require('../../utils/formatUser');
 const DemandeRetourService = require('../../services/commandes/demandeRetour.service');
 const AuditService = require('../../services/audit.service');
+const VersementService = require('../../services/portefeuille/versement.service');
 const asyncHandler = require('../../middlewares/asyncHandler');
 const { BadRequestError } = require('../../errors/AppError');
 const echecIgnore = require('../../utils/echecIgnore');
@@ -465,4 +466,35 @@ exports.supprimerSiteBoutique = asyncHandler(async (req, res) => {
   const result = await AdminService.supprimerSiteBoutique(req.params.id);
   tracer(req, 'supprimer_site', 'boutique', req.params.id, { nom: result.boutique.nom });
   return res.status(200).json(result);
+});
+
+// -------------------- VERSEMENTS AUX VENDEURS --------------------
+//
+// La plateforme fait le virement à la main (Wave ou Orange Money depuis son
+// propre compte), puis vient marquer la ligne. Rien ici n'envoie d'argent :
+// voir l'en-tête de `versement.model.js`.
+
+exports.listerVersements = asyncHandler(async (req, res) => {
+  const data = await VersementService.listerAdmin({
+    statut: req.query.statut,
+    page: req.query.page,
+    limite: req.query.limite,
+  });
+  return res.status(200).json({ success: true, message: 'Versements chargés.', data });
+});
+
+exports.traiterVersement = asyncHandler(async (req, res) => {
+  const versement = await VersementService.traiter(req.params.id, req.user?.id, {
+    statut: req.body?.statut,
+    reference: req.body?.reference,
+    motifRejet: req.body?.motifRejet,
+  });
+  // Tracé sans condition : un mouvement d'argent doit laisser le nom de qui
+  // l'a décidé, le montant et la référence du virement.
+  tracer(req, `versement_${versement.statut}`, 'versement', versement.id, {
+    montant: versement.montant,
+    methode: versement.methode,
+    reference: versement.reference,
+  });
+  return res.status(200).json({ success: true, message: 'Demande traitée.', data: versement });
 });

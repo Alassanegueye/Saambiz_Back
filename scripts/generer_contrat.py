@@ -33,6 +33,10 @@ PREFIXES_PROTEGES = (
     "/notifications",
     "/paiement",
     "/vendeur",
+    # Routeurs entiers ajoutés depuis : router.use(auth) en tête de fichier.
+    "/panier",
+    "/frais-livraison",
+    "/portefeuille",
 )
 
 # Routes protégées une par une.
@@ -44,6 +48,9 @@ PROTEGEES_UNITAIRES = {
     ("POST", "/avis"),
     ("GET", "/avis/boutique/:boutiqueId/mon-avis"),
     ("DELETE", "/avis/boutique/:boutiqueId"),
+    # Avis sur un PRODUIT : mêmes gardes que ceux sur la boutique.
+    ("GET", "/avis/produit/:produitId/mon-avis"),
+    ("DELETE", "/avis/produit/:produitId"),
     ("GET", "/promotions"),
     ("POST", "/promotions"),
     ("POST", "/promotions/campagne"),

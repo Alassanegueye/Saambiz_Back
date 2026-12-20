@@ -5,7 +5,7 @@
  * l'inventaire des routes Express. À régénérer avec
  * `bash scripts/regenerer-contrat-routes.sh` après tout ajout de route.
  *
- * Il vérifie deux choses, pour les 96 routes du back-office :
+ * Il vérifie deux choses, pour les 98 routes du back-office :
  *
  *  1. la route est montée — un chemin mal orthographié dans `app.js` ou un
  *     routeur monté après celui qui le capte produit un 404 que seule
@@ -121,6 +121,8 @@ const ROUTES = [
   { methode: 'PUT', chemin: '/admin/vendeur/:id/verifier', url: '/admin/vendeur/3f6c1c2e-0000-4000-8000-000000000000/verifier' },
   { methode: 'POST', chemin: '/admin/vendeurs', url: '/admin/vendeurs' },
   { methode: 'GET', chemin: '/admin/vendeurs-a-valider', url: '/admin/vendeurs-a-valider' },
+  { methode: 'GET', chemin: '/admin/versements', url: '/admin/versements' },
+  { methode: 'PATCH', chemin: '/admin/versements/:id', url: '/admin/versements/3f6c1c2e-0000-4000-8000-000000000000' },
 ];
 
 /** Envoie la requête sans jeton. */
@@ -130,7 +132,7 @@ function appeler(base, route) {
 
 describe('Contrat des routes d\'administration', () => {
   it('l\'inventaire couvre bien toutes les routes attendues', () => {
-    expect(ROUTES).toHaveLength(96);
+    expect(ROUTES).toHaveLength(98);
   });
 
   describe.each(['/saambiz/v1', '/saambiz'])('adresse %s', (base) => {

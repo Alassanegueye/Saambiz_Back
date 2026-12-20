@@ -53,6 +53,27 @@ class ConfigService {
   }
 
   /**
+   * La part que la plateforme retient sur les produits d'une vente, en %.
+   *
+   * **Zéro par défaut, et c'est le modèle actuel** : SaamBiz vit de
+   * l'abonnement mensuel du vendeur, pas d'une commission sur ses ventes. La
+   * clé existe pour que le jour où ce choix change, il se règle depuis le
+   * back-office — pas dans un déploiement.
+   *
+   * Une valeur aberrante est ignorée plutôt qu'appliquée : une faute de frappe
+   * dans le back-office (« 50 » au lieu de « 5 ») prélèverait la moitié du
+   * chiffre d'affaires de chaque vendeur, et personne ne s'en apercevrait
+   * avant la première demande de versement.
+   */
+  static async getCommissionPourcentage() {
+    const config = await ConfigService.getConfig('commission_pourcentage');
+    if (!config) return 0;
+    const taux = Number(config.valeur);
+    if (!Number.isFinite(taux) || taux < 0 || taux > 30) return 0;
+    return taux;
+  }
+
+  /**
    * Réglages lus par l'application mobile au démarrage : version minimale
    * par plateforme et mode maintenance. Les trois lectures passent par le
    * cache, d'où une réponse sans requête SQL dans le cas courant.

@@ -14,6 +14,7 @@ const { paginate, metaPagination } = require('../../utils/paginate');
 const { paiementEnLigneActif } = require('../../config/security');
 const FactureService = require('../facture/facture.service');
 const PanierService = require('../panier/panier.service');
+const PortefeuilleService = require('../portefeuille/portefeuille.service');
 const VarianteService = require('../produits/variante.service');
 const { resoudreVariante, stockTotal } = require('../../utils/variantes');
 
@@ -1008,6 +1009,14 @@ class CommandeService {
     // À la livraison : incrémenter le compteur de ventes des produits (tri "meilleures ventes")
     if (nouveauStatut === 'livree') {
       CommandeService._incrementerVentes(commande.id).catch(echecIgnore('compteur de ventes'));
+      // …et créditer le portefeuille du vendeur, si la commande a été réglée
+      // en ligne. C'est ici que la plateforme reconnaît sa dette.
+      //
+      // Détaché comme le compteur de ventes, mais pour une raison différente :
+      // une panne ici ne doit pas empêcher la livraison d'être enregistrée, et
+      // l'argent n'est pas perdu pour autant — `PortefeuilleService.rattraper`
+      // reprend à la lecture suivante les commandes livrées sans crédit.
+      PortefeuilleService.crediterVente(commande).catch(echecIgnore('crédit du portefeuille vendeur'));
     }
 
     CommandeService._diffuserStatut(commande);

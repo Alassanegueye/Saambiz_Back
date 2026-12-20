@@ -31,6 +31,8 @@ const HistoriqueCommande = require('./historiqueCommande.model');
 const Facture = require('./facture.model');
 const PanierLigne = require('./panierLigne.model');
 const PanierRelance = require('./panierRelance.model');
+const MouvementPortefeuille = require('./mouvementPortefeuille.model');
+const Versement = require('./versement.model');
 const Avis = require('./avis.model');
 const PreferenceClient = require('./preferenceClient.model');
 const BoutiqueCategorie = require('./boutiqueCategorie.model');
@@ -192,6 +194,20 @@ PanierLigne.belongsTo(Utilisateur, { foreignKey: 'acheteurId', as: 'acheteur' })
 PanierLigne.belongsTo(Produit, { foreignKey: 'produitId', as: 'produit', onDelete: 'CASCADE' });
 Produit.hasMany(PanierLigne, { foreignKey: 'produitId', as: 'lignesPanier', onDelete: 'CASCADE' });
 
+// ── Portefeuille vendeur ────────────────────────────────────────────
+// Le grand livre suit le compte : un vendeur supprimé n'a plus de solde à
+// afficher. La commande, elle, se détache sans emporter la ligne (SET NULL
+// dans le modèle) — l'argent gagné reste, seule son origine se perd.
+Utilisateur.hasMany(MouvementPortefeuille, { foreignKey: 'vendeurId', as: 'mouvements', onDelete: 'CASCADE' });
+MouvementPortefeuille.belongsTo(Utilisateur, { foreignKey: 'vendeurId', as: 'vendeur' });
+MouvementPortefeuille.belongsTo(Commande, { foreignKey: 'commandeId', as: 'commande' });
+MouvementPortefeuille.belongsTo(Versement, { foreignKey: 'versementId', as: 'versement' });
+
+Utilisateur.hasMany(Versement, { foreignKey: 'vendeurId', as: 'versements', onDelete: 'CASCADE' });
+Versement.belongsTo(Utilisateur, { foreignKey: 'vendeurId', as: 'vendeur' });
+Versement.belongsTo(Utilisateur, { foreignKey: 'traiteeParId', as: 'traitePar' });
+Versement.hasMany(MouvementPortefeuille, { foreignKey: 'versementId', as: 'mouvements' });
+
 Utilisateur.hasMany(AuditLog, { foreignKey: 'adminId', as: 'auditLogs' });
 AuditLog.belongsTo(Utilisateur, { foreignKey: 'adminId', as: 'admin' });
 
@@ -238,5 +254,6 @@ module.exports = {
   VerificationEmail, BoutiqueCategorie, LienSuivi,
   Facture,
   PanierLigne, PanierRelance,
+  MouvementPortefeuille, Versement,
   FraisLivraison,
 };

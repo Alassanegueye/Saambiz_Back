@@ -31,6 +31,9 @@ MONTAGE = {
     "vitrine.route.js": "/vitrine",
     "sitesPublic.route.js": "/sites",
     "sitesAdmin.route.js": "/admin/sites",
+    "panier.route.js": "/panier",
+    "fraisLivraison.route.js": "/frais-livraison",
+    "portefeuille.route.js": "/portefeuille",
 }
 
 MOTIF = re.compile(

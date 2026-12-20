@@ -412,4 +412,13 @@ router.get('/audit-logs',
   requirePermission(['ACTIVITE', 'ADMINS'], 'view'),
   adminController.listerAuditLogs);
 
+// -------------------- VERSEMENTS AUX VENDEURS --------------------
+// Module PAIEMENTS : c'est le menu où un administrateur suit l'argent.
+router.get('/versements',
+  requirePermission('PAIEMENTS', 'view'),
+  adminController.listerVersements);
+router.patch('/versements/:id',
+  requirePermission('PAIEMENTS', 'update'),
+  adminController.traiterVersement);
+
 module.exports = router;
