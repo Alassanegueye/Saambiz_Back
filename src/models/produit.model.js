@@ -111,4 +111,10 @@ const Produit = sequelize.define('Produit', {
   ]
 });
 
+// Majuscule initiale sur le nom, à chaque écriture et d'où qu'elle vienne :
+// application du vendeur, back-office, import. Le nom n'est plus mis en
+// forme à l'affichage — une seule règle, au seul endroit qui écrit.
+const { formaterNomProduit, appliquerFormats } = require('../utils/formatNoms');
+appliquerFormats(Produit, { nom: formaterNomProduit });
+
 module.exports = Produit;

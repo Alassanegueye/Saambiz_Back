@@ -12,8 +12,23 @@
 
 const nettoyer = (v) => v.replace(/\s+/g, ' ').trim();
 
-const majusculeInitiale = (mot) =>
-  mot ? mot.charAt(0).toLocaleUpperCase('fr-FR') + mot.slice(1) : mot;
+/** Vrai pour une LETTRE majuscule — ni un chiffre, ni une ponctuation. */
+const estMajuscule = (c) => !!c
+  && c === c.toLocaleUpperCase('fr-FR')
+  && c !== c.toLocaleLowerCase('fr-FR');
+
+/**
+ * Majuscule initiale, SAUF quand la deuxième lettre est déjà une majuscule.
+ *
+ * « iPhone », « eSIM », « iMac » s'écrivent ainsi exprès : « IPhone » serait
+ * une faute que l'application aurait introduite elle-même. Le cas ne se
+ * présente pas pour un prénom, déjà passé en minuscules avant d'arriver ici.
+ */
+const majusculeInitiale = (mot) => {
+  if (!mot) return mot;
+  if (estMajuscule(mot.charAt(1))) return mot;
+  return mot.charAt(0).toLocaleUpperCase('fr-FR') + mot.slice(1);
+};
 
 function formaterPrenom(valeur) {
   if (typeof valeur !== 'string') return valeur;
@@ -28,6 +43,23 @@ function formaterNom(valeur) {
 }
 
 function formaterNomBoutique(valeur) {
+  if (typeof valeur !== 'string') return valeur;
+  return majusculeInitiale(nettoyer(valeur));
+}
+
+/**
+ * Nom de produit : une majuscule initiale, le reste intact.
+ *
+ * Les vendeurs saisissent au clavier du téléphone, souvent tout en
+ * minuscules : « coffret parfum » voisinait avec « Robe wax » dans la même
+ * rangée de l'accueil, et la grille avait l'air négligée.
+ *
+ * On ne met PAS de majuscule à chaque mot : « Robe De Soirée En Coton » n'est
+ * pas du français. Et le reste du nom n'est pas touché — « T-shirt NIKE Dri
+ * FIT » garde ses majuscules, « iPhone 15 » garde sa minuscule initiale
+ * (voir [majusculeInitiale]).
+ */
+function formaterNomProduit(valeur) {
   if (typeof valeur !== 'string') return valeur;
   return majusculeInitiale(nettoyer(valeur));
 }
@@ -59,4 +91,10 @@ function appliquerFormats(Modele, champs) {
   });
 }
 
-module.exports = { formaterPrenom, formaterNom, formaterNomBoutique, appliquerFormats };
+module.exports = {
+  formaterPrenom,
+  formaterNom,
+  formaterNomBoutique,
+  formaterNomProduit,
+  appliquerFormats,
+};
