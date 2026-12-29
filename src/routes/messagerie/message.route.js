@@ -12,6 +12,10 @@ router.use(checkActiveUser);
 router.post('/', validate(envoyerMessageSchema), messageController.envoyerMessage);
 router.get('/conversations', messageController.getConversations);
 router.get('/non-lus', messageController.getNbNonLus);
+// Tout le fil échangé avec quelqu'un, marqué lu d'un coup quand l'écran de
+// conversation s'ouvre. Déclarée avant `/:userId` et `/:messageId/lire`, dont
+// elle ne partage pas la forme, mais l'ordre lève tout doute à la lecture.
+router.put('/conversations/:userId/lire', messageController.marquerConversationLue);
 // Messages laissés sur la page Contact du site de la boutique (avant `/:userId`).
 router.get('/site', messageController.listerMessagesSite);
 router.put('/site/:id/lire', messageController.marquerMessageSiteLu);

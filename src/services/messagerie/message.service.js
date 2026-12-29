@@ -245,6 +245,30 @@ class MessageService {
     return { success: true, message: 'Message marqué comme lu' };
   }
 
+  /**
+   * Marque lus tous les messages reçus de cet interlocuteur.
+   *
+   * `marquerLu` ne sait traiter qu'un message à la fois, et personne ne
+   * pouvait raisonnablement l'appeler une fois par message affiché : ouvrir
+   * une conversation ne vidait donc jamais sa pastille, ni le total de la
+   * boîte. Ce qu'un écran de conversation a besoin de dire, c'est « j'ai lu
+   * ce fil » — un seul UPDATE, et le compte redevient juste.
+   */
+  static async marquerConversationLue(userId, interlocuteurId) {
+    // Un identifiant qui n'est pas un UUID ferait échouer la requête côté
+    // PostgreSQL : on répond « introuvable » plutôt qu'une erreur 500.
+    if (!FORMAT_UUID.test(String(interlocuteurId))) {
+      return { success: false, message: 'Conversation introuvable' };
+    }
+    const [nombre] = await Message.update(
+      { lu: true },
+      { where: { expediteurId: interlocuteurId, destinataireId: userId, lu: false } },
+    );
+    // Zéro message touché n'est pas un échec : rouvrir un fil déjà lu est le
+    // cas courant, et l'écran ne doit pas y voir une erreur.
+    return { success: true, message: 'Conversation marquée comme lue', nombre };
+  }
+
   static async getNbNonLus(userId) {
     const [messages, site] = await Promise.all([
       Message.count({ where: { destinataireId: userId, lu: false } }),

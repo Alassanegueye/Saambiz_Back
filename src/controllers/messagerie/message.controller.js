@@ -34,6 +34,12 @@ exports.marquerLu = asyncHandler(async (req, res) => {
   return res.status(200).json(result);
 });
 
+exports.marquerConversationLue = asyncHandler(async (req, res) => {
+  const result = await MessageService.marquerConversationLue(req.user.id, req.params.userId);
+  if (!result.success) throw new NotFoundError(result.message);
+  return res.status(200).json(result);
+});
+
 exports.listerMessagesSite = asyncHandler(async (req, res) => {
   const result = await MessageService.listerMessagesSite(req.user.id, req.query);
   return res.status(200).json(result);
