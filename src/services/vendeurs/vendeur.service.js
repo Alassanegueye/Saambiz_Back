@@ -47,6 +47,19 @@ const PRODUIT_FIELDS = ['nom', 'description', 'prix', 'prix_promo', 'prix_devise
 // Champs modifiables sur une Boutique (liste blanche)
 const BOUTIQUE_FIELDS = ['nom', 'slug', 'description', 'slogan', 'localisation', 'telephone', 'whatsapp', 'ville', 'latitude', 'longitude', 'banniere', 'couleur_theme', 'categorie'];
 
+/**
+ * Le code-barres réduit à ses chiffres, ou `null`.
+ *
+ * Un scan rend parfois des espaces ou un tiret, et « 618 110 010 » ne
+ * retrouverait jamais « 618110010 » : la recherche par code-barres ne compare
+ * que des chiffres. La chaîne vide devient `null` — c'est ainsi que le vendeur
+ * efface le code d'un article.
+ */
+function codeBarresPropre(valeur) {
+  if (valeur === undefined) return undefined;
+  return String(valeur ?? '').replace(/[^0-9]/g, '').slice(0, 32) || null;
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ATTRIBUTS_ABONNE = ['id', 'prenom', 'nom', 'photoProfil', 'email', 'telephone'];
 
@@ -115,9 +128,7 @@ class VendeurService {
         prix_devises: devises ?? null,
         quantite, image: imageUrl, videoUrl: video,
         vendeurId, categorieId, marque, attributs: attributsParsed, disponible,
-        // Seuls les chiffres : un scan rend parfois des espaces ou un tiret,
-        // et « 618 110 010 » ne retrouverait jamais « 618110010 ».
-        code_barres: String(code_barres || '').replace(/[^0-9]/g, '').slice(0, 32) || null,
+        code_barres: codeBarresPropre(code_barres) ?? null,
       }, { transaction: t });
 
       // Stock par variante. Quand le vendeur en déclare, `quantite` n'est plus
@@ -199,6 +210,14 @@ class VendeurService {
       const safeUpdates = {};
       for (const field of PRODUIT_FIELDS) {
         if (updates[field] !== undefined) safeUpdates[field] = updates[field];
+      }
+
+      // Le code-barres passe par le même nettoyage qu'à la création. Sans
+      // cela, un article créé par scan portait « 3017620422003 » et le même
+      // article modifié à la main portait « 3017620422003 » avec un espace,
+      // introuvable par la recherche.
+      if (safeUpdates.code_barres !== undefined) {
+        safeUpdates.code_barres = codeBarresPropre(safeUpdates.code_barres);
       }
 
       if (safeUpdates.prix_devises !== undefined) {
