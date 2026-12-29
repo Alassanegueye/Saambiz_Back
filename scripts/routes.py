@@ -34,6 +34,7 @@ MONTAGE = {
     "panier.route.js": "/panier",
     "fraisLivraison.route.js": "/frais-livraison",
     "portefeuille.route.js": "/portefeuille",
+    "story.route.js": "/stories",
 }
 
 MOTIF = re.compile(

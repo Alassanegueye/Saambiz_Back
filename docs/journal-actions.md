@@ -175,6 +175,27 @@ en premier, pour qu'un `startswith("paiement.")` sorte tout un domaine.
 > **après** l'annulation : l'argent est encaissé, la commande ne repart pas —
 > **c'est un remboursement à faire**.
 
+### Stories
+
+| Action | Niveau | Quand | Champs utiles |
+|---|---|---|---|
+| `story.publiee` | info | un vendeur met une story en ligne pour 24 h | `storyId`, `boutiqueId`, `vendeurId`, `type`, `avecProduit` |
+| `story.modifiee` | info | retouche du texte, de sa position ou du produit lié | `storyId`, `vendeurId`, `champs` |
+| `story.media_remplace` | info | l'image ou la vidéo est remplacée — **le compteur de vues repart de zéro** | `storyId`, `vendeurId`, `type`, `vuesPerdues` |
+| `story.supprimee` | info | retrait avant le terme des 24 h | `storyId`, `vendeurId`, `parQui` |
+
+> Le texte d'une story n'est **jamais** journalisé. Il est écrit par le vendeur
+> et peut contenir n'importe quoi — un numéro de téléphone, un prix négocié.
+> Seul son existence compte ici, par `champs`.
+>
+> Il n'y a **pas** de `story.expiree` : une story disparaît parce que sa date
+> est passée, pas parce qu'un traitement a tourné (voir `stories.job.js`).
+> Journaliser l'expiration ferait croire l'inverse, et noierait le journal de
+> quelques centaines de lignes par jour sans rien apprendre.
+>
+> `story.media_remplace` est la ligne à regarder si un vendeur se plaint que
+> ses vues ont disparu : c'est la réponse, et elle est voulue.
+
 ### Administration
 
 Toutes les actions passant par le journal d'audit sont **aussi** écrites sur la

@@ -21,7 +21,7 @@
  * Les deux adresses sont couvertes : `/saambiz/v1` (référence) et `/saambiz`
  * (alias historique, encore appelé par les applications installées).
  *
- * 152 routes, dont 124 protégées.
+ * 165 routes, dont 134 protégées.
  */
 
 const request = require('supertest');
@@ -115,6 +115,7 @@ const ROUTES = [
   { methode: 'PUT', chemin: '/messages/:messageId/lire', url: '/messages/3f6c1c2e-0000-4000-8000-000000000000/lire', protegee: true },
   { methode: 'GET', chemin: '/messages/:userId', url: '/messages/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
   { methode: 'GET', chemin: '/messages/conversations', url: '/messages/conversations', protegee: true },
+  { methode: 'PUT', chemin: '/messages/conversations/:userId/lire', url: '/messages/conversations/3f6c1c2e-0000-4000-8000-000000000000/lire', protegee: true },
   { methode: 'GET', chemin: '/messages/non-lus', url: '/messages/non-lus', protegee: true },
   { methode: 'GET', chemin: '/messages/site', url: '/messages/site', protegee: true },
   { methode: 'DELETE', chemin: '/messages/site/:id', url: '/messages/site/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
@@ -143,6 +144,16 @@ const ROUTES = [
   { methode: 'POST', chemin: '/promotions/campagne', url: '/promotions/campagne', protegee: true },
   { methode: 'POST', chemin: '/signalements', url: '/signalements', protegee: true },
   { methode: 'GET', chemin: '/signalements/mes-signalements', url: '/signalements/mes-signalements', protegee: true },
+  { methode: 'DELETE', chemin: '/stories/:id', url: '/stories/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
+  { methode: 'PATCH', chemin: '/stories/:id', url: '/stories/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
+  { methode: 'PUT', chemin: '/stories/:id/image', url: '/stories/3f6c1c2e-0000-4000-8000-000000000000/image', protegee: true },
+  { methode: 'PUT', chemin: '/stories/:id/video', url: '/stories/3f6c1c2e-0000-4000-8000-000000000000/video', protegee: true },
+  { methode: 'POST', chemin: '/stories/:id/vue', url: '/stories/3f6c1c2e-0000-4000-8000-000000000000/vue', protegee: false },
+  { methode: 'GET', chemin: '/stories/bandeau', url: '/stories/bandeau', protegee: false },
+  { methode: 'GET', chemin: '/stories/boutique/:boutiqueId', url: '/stories/boutique/3f6c1c2e-0000-4000-8000-000000000000', protegee: false },
+  { methode: 'POST', chemin: '/stories/image', url: '/stories/image', protegee: true },
+  { methode: 'GET', chemin: '/stories/mes-stories', url: '/stories/mes-stories', protegee: true },
+  { methode: 'POST', chemin: '/stories/video', url: '/stories/video', protegee: true },
   { methode: 'GET', chemin: '/vendeur/abonnes', url: '/vendeur/abonnes', protegee: true },
   { methode: 'GET', chemin: '/vendeur/abonnes/:id', url: '/vendeur/abonnes/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
   { methode: 'POST', chemin: '/vendeur/ajout-produit', url: '/vendeur/ajout-produit', protegee: true },
@@ -171,6 +182,8 @@ const ROUTES = [
   { methode: 'POST', chemin: '/vendeur/produit/:id/dupliquer', url: '/vendeur/produit/3f6c1c2e-0000-4000-8000-000000000000/dupliquer', protegee: true },
   { methode: 'POST', chemin: '/vendeur/produit/:id/images', url: '/vendeur/produit/3f6c1c2e-0000-4000-8000-000000000000/images', protegee: true },
   { methode: 'DELETE', chemin: '/vendeur/produit/:id/images/:imageId', url: '/vendeur/produit/3f6c1c2e-0000-4000-8000-000000000000/images/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
+  { methode: 'DELETE', chemin: '/vendeur/produit/:id/video', url: '/vendeur/produit/3f6c1c2e-0000-4000-8000-000000000000/video', protegee: true },
+  { methode: 'POST', chemin: '/vendeur/produit/:id/video', url: '/vendeur/produit/3f6c1c2e-0000-4000-8000-000000000000/video', protegee: true },
   { methode: 'GET', chemin: '/vendeur/recherche-produits', url: '/vendeur/recherche-produits', protegee: true },
   { methode: 'POST', chemin: '/vendeur/soumettre-verification', url: '/vendeur/soumettre-verification', protegee: true },
   { methode: 'GET', chemin: '/vendeur/statistiques', url: '/vendeur/statistiques', protegee: true },
@@ -191,8 +204,8 @@ function appeler(base, route) {
 
 describe('Contrat des routes mobiles', () => {
   it('l\'inventaire couvre bien toutes les routes attendues', () => {
-    expect(ROUTES).toHaveLength(152);
-    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(124);
+    expect(ROUTES).toHaveLength(165);
+    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(134);
   });
 
   describe.each(['/saambiz/v1', '/saambiz'])('adresse %s', (base) => {

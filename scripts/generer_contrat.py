@@ -58,6 +58,15 @@ PROTEGEES_UNITAIRES = {
     ("DELETE", "/promotions/:id"),
     ("POST", "/signalements"),
     ("GET", "/signalements/mes-signalements"),
+    # Stories : le routeur est mixte. Publier, retoucher, remplacer et
+    # supprimer sont au vendeur ; lire et marquer vu sont ouverts (plus bas).
+    ("POST", "/stories/image"),
+    ("POST", "/stories/video"),
+    ("PATCH", "/stories/:id"),
+    ("PUT", "/stories/:id/image"),
+    ("PUT", "/stories/:id/video"),
+    ("DELETE", "/stories/:id"),
+    ("GET", "/stories/mes-stories"),
 }
 
 # Routes ouvertes aux visiteurs sans compte malgré leur préfixe, pour deux
@@ -72,6 +81,12 @@ PUBLIQUES_UNITAIRES = {
     # s'authentifier.
     ("POST", "/account/forgot-password"),
     ("POST", "/account/reset-password"),
+    # Le bandeau des stories et sa lecture : un visiteur sans compte voit
+    # l'accueil des boutiques, lui cacher les stories le priverait de ce qui
+    # donne envie de s'inscrire. Sans compte, aucune vue n'est enregistrée.
+    ("GET", "/stories/bandeau"),
+    ("GET", "/stories/boutique/:boutiqueId"),
+    ("POST", "/stories/:id/vue"),
 }
 
 # Valeur donnée aux segments dynamiques : un UUID bien formé, pour que les

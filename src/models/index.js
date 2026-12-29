@@ -37,6 +37,8 @@ const Avis = require('./avis.model');
 const PreferenceClient = require('./preferenceClient.model');
 const BoutiqueCategorie = require('./boutiqueCategorie.model');
 const FraisLivraison = require('./fraisLivraison.model');
+const Story = require('./story.model');
+const StoryVue = require('./storyVue.model');
 
 // ===================== ASSOCIATIONS EXISTANTES =====================
 
@@ -243,6 +245,18 @@ FraisLivraison.belongsTo(Utilisateur, { foreignKey: 'vendeurId', as: 'vendeur' }
 Commande.hasMany(LienSuivi, { foreignKey: 'commandeId', as: 'liensSuivi' });
 LienSuivi.belongsTo(Commande, { foreignKey: 'commandeId', as: 'commande' });
 
+// Les stories d'une boutique. Le produit est en `SET NULL` côté base : une
+// story survit à la suppression du produit qu'elle mettait en avant, elle
+// cesse simplement de mener quelque part.
+Boutique.hasMany(Story, { foreignKey: 'boutiqueId', as: 'stories' });
+Story.belongsTo(Boutique, { foreignKey: 'boutiqueId', as: 'boutique' });
+Story.belongsTo(Utilisateur, { foreignKey: 'vendeurId', as: 'vendeur' });
+Story.belongsTo(Produit, { foreignKey: 'produitId', as: 'produit' });
+
+Story.hasMany(StoryVue, { foreignKey: 'storyId', as: 'vuesDetail' });
+StoryVue.belongsTo(Story, { foreignKey: 'storyId', as: 'story' });
+StoryVue.belongsTo(Utilisateur, { foreignKey: 'utilisateurId', as: 'utilisateur' });
+
 module.exports = {
   sequelize,
   Utilisateur, Produit, Categorie, Boutique, Abonnement, Paiement,
@@ -256,4 +270,5 @@ module.exports = {
   PanierLigne, PanierRelance,
   MouvementPortefeuille, Versement,
   FraisLivraison,
+  Story, StoryVue,
 };

@@ -6,6 +6,7 @@ const purgerRefreshTokens = require('./purgeRefreshTokens.job');
 const relancerPaniersAbandonnes = require('./panierAbandonne.job');
 const rappelerProduitsHorsLigne = require('./produitsHorsLigne.job');
 const rappelerFinPromotions = require('./finPromotion.job');
+const nettoyerStoriesExpirees = require('./stories.job');
 const logger = require('../utils/logger');
 
 function startJobs() {
@@ -92,7 +93,27 @@ function startJobs() {
     }
   });
 
-  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire | paniers: horaire | produits hors ligne: 08h00 | fin de promos: 09h00)');
+  // Ménage des stories expirées — toutes les 30 minutes.
+  //
+  // Fréquent et sans danger : ce travail ne décide rien, il ramasse. Les
+  // lectures écartent déjà une story expirée à la seconde près (voir
+  // stories.job) — passer souvent évite seulement que les fichiers
+  // s'accumulent sur le stockage entre deux passages.
+  //
+  // MINUTES 10 ET 40, ET PAS 0 ET 30. Tous les créneaux ronds sont déjà
+  // occupés : 0/15/30/45 par la liste noire, 20 par les sessions, 30 par les
+  // paniers abandonnés. Deux requêtes lourdes dans la même minute ne servent
+  // personne — surtout celle-ci, qui supprime jusqu'à 500 lignes et autant de
+  // fichiers.
+  cron.schedule('10,40 * * * *', async () => {
+    try {
+      await nettoyerStoriesExpirees();
+    } catch (err) {
+      logger.error('job.stories erreur', { message: err.message });
+    }
+  });
+
+  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire | paniers: horaire | produits hors ligne: 08h00 | fin de promos: 09h00 | stories: 30 min)');
 }
 
 module.exports = startJobs;
