@@ -91,14 +91,29 @@ function plateformeDeHote(hote) {
 function provenanceVideo(url) {
   if (!url) return null;
   const propre = String(url).trim();
+
+  // L'HÔTE D'ABORD, l'extension ensuite — et l'ordre inverse était un bug.
+  //
+  // Un lien de plateforme peut parfaitement finir par `.mp4` :
+  // `https://www.youtube.com/evil.mp4` passe la liste blanche, puisque son
+  // hôte est bien youtube.com. Jugé d'abord sur l'extension, il ressortait
+  // en « fichier », donc en « Vidéo du vendeur » : l'application le
+  // confiait alors à son lecteur intégré et la vitrine à une balise
+  // `<video src>`, qui ne jouent que nos propres fichiers. Résultat, un
+  // lecteur noir au lieu d'une ouverture de YouTube.
+  //
+  // Aucun de NOS fichiers n'est servi depuis un hôte de plateforme : passer
+  // l'hôte en premier ne retire donc rien au cas normal.
+  const plateforme = plateformeDeHote(hoteDe(propre));
+  if (plateforme) return { nom: plateforme.nom, libelle: plateforme.libelle };
+
   const chemin = (() => {
     try { return new URL(propre).pathname.toLowerCase(); } catch { return ''; }
   })();
   if (EXTENSIONS_FICHIER.some((ext) => chemin.endsWith(ext))) {
     return { nom: 'fichier', libelle: 'Vidéo du vendeur' };
   }
-  const plateforme = plateformeDeHote(hoteDe(propre));
-  return plateforme ? { nom: plateforme.nom, libelle: plateforme.libelle } : null;
+  return null;
 }
 
 /**

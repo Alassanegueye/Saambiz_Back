@@ -135,10 +135,30 @@ describe('D’où vient une vidéo, relu depuis l’URL', () => {
     });
   });
 
-  test('aucune adresse de réseau social ne finit en .mp4', () => {
-    // C'est ce qui permet de n'avoir QU'UNE colonne en base : la provenance
-    // se relit, elle ne se stocke pas, et ne peut donc pas se désynchroniser.
+  test('un lien de réseau social reste un lien, même terminé en .mp4', () => {
+    // L'hypothèse de départ — « aucune adresse de réseau social ne finit en
+    // .mp4 » — était fausse, et rien n'empêche d'en fabriquer une :
+    // `https://www.youtube.com/evil.mp4` passe la liste blanche, son hôte
+    // étant bien youtube.com.
+    //
+    // Jugé sur l'extension, il ressortait en « fichier » : l'application le
+    // donnait à son lecteur intégré et la vitrine à une balise `<video>`,
+    // qui ne savent jouer que NOS fichiers. Le vendeur voyait un lecteur
+    // noir au lieu de voir YouTube s'ouvrir.
+    //
+    // C'est donc l'hôte qui décide en premier.
     expect(videoPublique('https://youtu.be/abc').source).toBe('youtube');
+    expect(videoPublique('https://www.youtube.com/evil.mp4').source).toBe('youtube');
+    expect(videoPublique('https://youtu.be/x/piege.mov').source).toBe('youtube');
+    expect(videoPublique('https://vt.tiktok.com/a/b.webm').source).toBe('tiktok');
+  });
+
+  test('un fichier à nous n’est sur aucun hôte de plateforme', () => {
+    // La contrepartie de la règle ci-dessus : passer l'hôte en premier ne
+    // retire rien au cas normal, puisque nos fichiers sortent de notre
+    // propre hébergeur.
+    expect(videoPublique('https://pub-abc.r2.dev/produits/videos/a.mp4').source)
+      .toBe('fichier');
   });
 
   test('une adresse que personne ne reconnaît ne devient pas un bouton', () => {
