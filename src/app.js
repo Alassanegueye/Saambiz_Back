@@ -184,6 +184,7 @@ const favoriRoutes = require('./routes/favoris/favori.route');
 const messageRoutes = require('./routes/messagerie/message.route');
 const promotionRoutes = require('./routes/promotions/promotion.route');
 const storyRoutes = require('./routes/stories/story.route');
+const reputationRoutes = require('./routes/reputation/reputation.route');
 const notificationRoutes = require('./routes/notifications/notification.route');
 const categorieRoutes = require('./routes/categories/categorie.route');
 const catalogueRoutes = require('./routes/catalogue/catalogue.route');
@@ -262,6 +263,7 @@ apiRouter.use('/favoris', limiteParCompte, favoriRoutes);
 apiRouter.use('/messages', limiteParCompte, messageRoutes);
 apiRouter.use('/promotions', limiteParCompte, promotionRoutes);
 apiRouter.use('/stories', limiteParCompte, storyRoutes);
+apiRouter.use('/reputation', limiteParCompte, reputationRoutes);
 apiRouter.use('/notifications', limiteParCompte, notificationRoutes);
 apiRouter.use('/categories', limiteParCompte, categorieRoutes);
 // Catalogue public (invités compris) : produits, fiche, promotions, boutique.

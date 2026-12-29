@@ -7,6 +7,7 @@ const relancerPaniersAbandonnes = require('./panierAbandonne.job');
 const rappelerProduitsHorsLigne = require('./produitsHorsLigne.job');
 const rappelerFinPromotions = require('./finPromotion.job');
 const nettoyerStoriesExpirees = require('./stories.job');
+const recalculerReputations = require('./reputation.job');
 const logger = require('../utils/logger');
 
 function startJobs() {
@@ -113,7 +114,24 @@ function startJobs() {
     }
   });
 
-  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire | paniers: horaire | produits hors ligne: 08h00 | fin de promos: 09h00 | stories: 30 min)');
+  // Réputation des boutiques — toutes les nuits à 03h50.
+  //
+  // TROIS HEURES CINQUANTE, choisi pour ne rien croiser : c'est la passe la
+  // plus lourde de toutes (quatre agrégations sur commande, historique,
+  // message et avis), et les minutes rondes sont prises — 45 par la liste
+  // noire, 40 par les stories, 30 par les paniers, 20 par les sessions.
+  //
+  // En pleine nuit parce que personne n'attend ce calcul : un score de
+  // fiabilité sur 90 jours ne change pas entre 3 h et 8 h du matin.
+  cron.schedule('50 3 * * *', async () => {
+    try {
+      await recalculerReputations();
+    } catch (err) {
+      logger.error('job.reputation erreur', { message: err.message });
+    }
+  });
+
+  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire | paniers: horaire | réputation: 03h50 | produits hors ligne: 08h00 | fin de promos: 09h00 | stories: 30 min)');
 }
 
 module.exports = startJobs;

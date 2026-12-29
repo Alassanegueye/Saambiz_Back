@@ -28,12 +28,14 @@ const mockMouvement = { sum: jest.fn(async () => 0), create: jest.fn(), findOne:
 const mockVersement = { findOne: jest.fn(async () => null), create: jest.fn() };
 const mockCommande = { findAll: jest.fn(async () => []), sum: jest.fn(async () => 0) };
 const mockUtilisateur = { findByPk: jest.fn(), update: jest.fn(async () => [1]) };
+const mockDemandeRetour = { findAll: jest.fn(async () => []) };
 
 jest.mock('../../src/models', () => ({
   MouvementPortefeuille: mockMouvement,
   Versement: mockVersement,
   Commande: mockCommande,
   Utilisateur: mockUtilisateur,
+  DemandeRetour: mockDemandeRetour,
 }));
 jest.mock('../../src/config/db', () => ({
   transaction: jest.fn(async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } })),
@@ -242,5 +244,115 @@ describe('Demander un virement pendant un litige', () => {
     await expect(
       VersementService.demander(VENDEUR, demandeValide),
     ).resolves.toMatchObject({ montant: 20000 });
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════
+//  LE DÉTAIL DU GEL
+// ════════════════════════════════════════════════════════════════════
+//
+// Un montant bloqué sans rien d'autre laisse le vendeur devant un chiffre
+// qu'il ne peut ni vérifier ni faire avancer. Avec la référence, il sait quel
+// client rappeler et quoi répondre à l'administration qui doit trancher.
+
+describe('Quelles commandes sont gelées', () => {
+  /** Une demande de retour en attente sur une commande de ce vendeur. */
+  function demandeEnAttente(commandeId, reference) {
+    return {
+      id: `d-${commandeId}`,
+      commandeId,
+      raison: 'Article abîmé',
+      createdAt: new Date('2026-12-20T10:00:00Z'),
+      commande: { id: commandeId, referenceCommande: reference },
+    };
+  }
+
+  test('rend la référence et le montant réellement en jeu', async () => {
+    mockDemandeRetour.findAll.mockResolvedValue([
+      demandeEnAttente('cmd-1', 'SB-0001'),
+    ]);
+    mockMouvement.findAll = jest.fn(async () => [
+      { commandeId: 'cmd-1', type: 'vente', montant: 29000 },
+    ]);
+
+    const gelees = await PortefeuilleService.commandesGelees(VENDEUR);
+
+    // 29 000 et non le total payé par l'acheteur : la commission n'a jamais
+    // été au vendeur, il ne la perdrait pas.
+    expect(gelees).toEqual([{
+      commandeId: 'cmd-1',
+      reference: 'SB-0001',
+      montant: 29000,
+      demandeeLe: new Date('2026-12-20T10:00:00Z'),
+    }]);
+  });
+
+  test('ne regarde que les demandes en attente, et que ce vendeur', async () => {
+    mockDemandeRetour.findAll.mockResolvedValue([]);
+
+    await PortefeuilleService.commandesGelees(VENDEUR);
+
+    const [options] = mockDemandeRetour.findAll.mock.calls[0];
+    expect(options.where).toEqual({ statut: 'en_attente' });
+    // `required: true` : une jointure externe ramènerait les litiges de
+    // toute la place.
+    expect(options.include[0]).toMatchObject({
+      required: true, where: { vendeurId: VENDEUR },
+    });
+  });
+
+  test('une commande déjà remboursée n’est plus gelée', async () => {
+    // La demande peut traîner en « en_attente » après un remboursement passé
+    // par un autre chemin. L'argent, lui, est parti : le geler une seconde
+    // fois le bloquerait deux fois.
+    mockDemandeRetour.findAll.mockResolvedValue([
+      demandeEnAttente('cmd-1', 'SB-0001'),
+      demandeEnAttente('cmd-2', 'SB-0002'),
+    ]);
+    mockMouvement.findAll = jest.fn(async () => [
+      { commandeId: 'cmd-1', type: 'vente', montant: 29000 },
+      { commandeId: 'cmd-1', type: 'remboursement', montant: -29000 },
+      { commandeId: 'cmd-2', type: 'vente', montant: 12000 },
+    ]);
+
+    const gelees = await PortefeuilleService.commandesGelees(VENDEUR);
+
+    expect(gelees.map((g) => g.commandeId)).toEqual(['cmd-2']);
+  });
+
+  test('une commande payée en main propre n’est pas gelée', async () => {
+    // Aucune ligne `vente` : la plateforme n'a jamais rien versé, il n'y a
+    // rien à bloquer.
+    mockDemandeRetour.findAll.mockResolvedValue([
+      demandeEnAttente('cmd-1', 'SB-0001'),
+    ]);
+    mockMouvement.findAll = jest.fn(async () => []);
+
+    expect(await PortefeuilleService.commandesGelees(VENDEUR)).toEqual([]);
+  });
+
+  test('sans litige, aucune requête sur le grand livre', async () => {
+    mockDemandeRetour.findAll.mockResolvedValue([]);
+    mockMouvement.findAll = jest.fn(async () => []);
+
+    expect(await PortefeuilleService.commandesGelees(VENDEUR)).toEqual([]);
+    expect(mockMouvement.findAll).not.toHaveBeenCalled();
+  });
+
+  test('le résumé du portefeuille porte le détail', async () => {
+    mockUtilisateur.findByPk.mockResolvedValue(compte(400000));
+    grandLivre(400000, { gele: 5000 });
+    mockDemandeRetour.findAll.mockResolvedValue([
+      demandeEnAttente('cmd-1', 'SB-0001'),
+    ]);
+    mockMouvement.findAll = jest.fn(async () => [
+      { commandeId: 'cmd-1', type: 'vente', montant: 5000 },
+    ]);
+
+    const resume = await PortefeuilleService.resume(VENDEUR);
+
+    expect(resume.gele).toBe(5000);
+    expect(resume.commandesGelees).toHaveLength(1);
+    expect(resume.commandesGelees[0].reference).toBe('SB-0001');
   });
 });

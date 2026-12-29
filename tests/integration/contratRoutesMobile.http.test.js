@@ -21,7 +21,7 @@
  * Les deux adresses sont couvertes : `/saambiz/v1` (référence) et `/saambiz`
  * (alias historique, encore appelé par les applications installées).
  *
- * 165 routes, dont 134 protégées.
+ * 168 routes, dont 135 protégées.
  */
 
 const request = require('supertest');
@@ -142,6 +142,9 @@ const ROUTES = [
   { methode: 'PUT', chemin: '/promotions/:id', url: '/promotions/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
   { methode: 'GET', chemin: '/promotions/actives', url: '/promotions/actives', protegee: false },
   { methode: 'POST', chemin: '/promotions/campagne', url: '/promotions/campagne', protegee: true },
+  { methode: 'GET', chemin: '/reputation/boutique/:boutiqueId', url: '/reputation/boutique/3f6c1c2e-0000-4000-8000-000000000000', protegee: false },
+  { methode: 'GET', chemin: '/reputation/ma-reputation', url: '/reputation/ma-reputation', protegee: true },
+  { methode: 'GET', chemin: '/reputation/top', url: '/reputation/top', protegee: false },
   { methode: 'POST', chemin: '/signalements', url: '/signalements', protegee: true },
   { methode: 'GET', chemin: '/signalements/mes-signalements', url: '/signalements/mes-signalements', protegee: true },
   { methode: 'DELETE', chemin: '/stories/:id', url: '/stories/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
@@ -204,8 +207,8 @@ function appeler(base, route) {
 
 describe('Contrat des routes mobiles', () => {
   it('l\'inventaire couvre bien toutes les routes attendues', () => {
-    expect(ROUTES).toHaveLength(165);
-    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(134);
+    expect(ROUTES).toHaveLength(168);
+    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(135);
   });
 
   describe.each(['/saambiz/v1', '/saambiz'])('adresse %s', (base) => {

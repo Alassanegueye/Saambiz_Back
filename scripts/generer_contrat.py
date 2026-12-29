@@ -67,6 +67,10 @@ PROTEGEES_UNITAIRES = {
     ("PUT", "/stories/:id/video"),
     ("DELETE", "/stories/:id"),
     ("GET", "/stories/mes-stories"),
+    # Réputation : le score et le badge d'une boutique se lisent sans compte
+    # (ils n'ont de sens qu'avant l'achat), mais le détail de SA PROPRE
+    # réputation — ce qui lui manque pour le badge — est au vendeur seul.
+    ("GET", "/reputation/ma-reputation"),
 }
 
 # Routes ouvertes aux visiteurs sans compte malgré leur préfixe, pour deux

@@ -30,6 +30,7 @@ const mockVersement = {
 };
 const mockCommande = { findAll: jest.fn(async () => []), sum: jest.fn(async () => 0) };
 const mockUtilisateur = { findByPk: jest.fn(), update: jest.fn(async () => [1]) };
+const mockDemandeRetour = { findAll: jest.fn(async () => []) };
 const mockCommission = jest.fn(async () => 0);
 const mockCreerNotification = jest.fn(async () => ({}));
 
@@ -38,6 +39,7 @@ jest.mock('../../src/models', () => ({
   Versement: mockVersement,
   Commande: mockCommande,
   Utilisateur: mockUtilisateur,
+  DemandeRetour: mockDemandeRetour,
 }));
 jest.mock('../../src/config/db', () => ({
   transaction: jest.fn(async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } })),

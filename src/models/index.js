@@ -39,6 +39,7 @@ const BoutiqueCategorie = require('./boutiqueCategorie.model');
 const FraisLivraison = require('./fraisLivraison.model');
 const Story = require('./story.model');
 const StoryVue = require('./storyVue.model');
+const ReputationBoutique = require('./reputationBoutique.model');
 
 // ===================== ASSOCIATIONS EXISTANTES =====================
 
@@ -257,6 +258,15 @@ Story.hasMany(StoryVue, { foreignKey: 'storyId', as: 'vuesDetail' });
 StoryVue.belongsTo(Story, { foreignKey: 'storyId', as: 'story' });
 StoryVue.belongsTo(Utilisateur, { foreignKey: 'utilisateurId', as: 'utilisateur' });
 
+// La réputation : une ligne par boutique, recalculée chaque nuit.
+//
+// hasOne et non hasMany : une boutique n'a qu'une réputation. Et elle peut
+// n'en avoir aucune — une boutique ouverte ce matin n'a encore rien prouvé.
+// C'est un état normal, pas un trou à combler par une ligne à zéro, qui se
+// lirait « ce vendeur est mauvais » au lieu de « on ne sait pas encore ».
+Boutique.hasOne(ReputationBoutique, { foreignKey: 'boutiqueId', as: 'reputation' });
+ReputationBoutique.belongsTo(Boutique, { foreignKey: 'boutiqueId', as: 'boutique' });
+
 module.exports = {
   sequelize,
   Utilisateur, Produit, Categorie, Boutique, Abonnement, Paiement,
@@ -271,4 +281,5 @@ module.exports = {
   MouvementPortefeuille, Versement,
   FraisLivraison,
   Story, StoryVue,
+  ReputationBoutique,
 };

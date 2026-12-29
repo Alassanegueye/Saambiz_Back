@@ -1,7 +1,7 @@
 const { Op } = require('sequelize');
 const sequelize = require('../../config/db');
 const {
-  MouvementPortefeuille, Versement, Commande, Utilisateur,
+  MouvementPortefeuille, Versement, Commande, Utilisateur, DemandeRetour,
 } = require('../../models');
 const ConfigService = require('../config/config.service');
 const logger = require('../../utils/logger');
@@ -218,6 +218,67 @@ class PortefeuilleService {
     return argent(total || 0);
   }
 
+  /**
+   * Le détail de ce qui est gelé : quelles commandes, et pour combien.
+   *
+   * ── POURQUOI LE MONTANT NE SUFFIT PAS ──
+   *
+   * Dire au vendeur « 45 000 FCFA sont bloqués » sans dire lesquels le laisse
+   * devant un chiffre qu'il ne peut ni vérifier ni faire avancer. Avec la
+   * référence de la commande, il sait quel client rappeler, quel colis
+   * reprendre, et quoi répondre à l'administration qui doit trancher. Le gel
+   * cesse d'être une sanction opaque pour devenir une affaire à régler.
+   *
+   * Le montant affiché est celui de la ligne `vente`, donc ce qu'il perdrait
+   * réellement si le retour était accepté — et non le total payé par
+   * l'acheteur, qui inclut une commission qu'il n'a jamais touchée.
+   */
+  static async commandesGelees(vendeurId) {
+    const demandes = await DemandeRetour.findAll({
+      where: { statut: 'en_attente' },
+      attributes: ['id', 'commandeId', 'raison', 'createdAt'],
+      include: [{
+        model: Commande,
+        as: 'commande',
+        required: true, // INNER JOIN : seules les commandes de CE vendeur
+        where: { vendeurId },
+        attributes: ['id', 'referenceCommande'],
+      }],
+      order: [['createdAt', 'ASC']],
+    });
+    if (demandes.length === 0) return [];
+
+    // Les lignes du grand livre pour ces commandes : la vente dit le montant,
+    // un éventuel remboursement dit que l'affaire est déjà close.
+    const mouvements = await MouvementPortefeuille.findAll({
+      where: {
+        vendeurId,
+        commandeId: { [Op.in]: demandes.map((d) => d.commandeId) },
+        type: { [Op.in]: ['vente', 'remboursement'] },
+      },
+      attributes: ['commandeId', 'type', 'montant'],
+    });
+
+    const ventes = new Map();
+    const reprises = new Set();
+    for (const m of mouvements) {
+      if (m.type === 'vente') ventes.set(m.commandeId, argent(m.montant));
+      else reprises.add(m.commandeId);
+    }
+
+    return demandes
+      // Déjà reprise : la demande traîne peut-être encore en « en_attente »
+      // après un remboursement passé par un autre chemin, mais l'argent, lui,
+      // est parti. Le geler une seconde fois le bloquerait deux fois.
+      .filter((d) => !reprises.has(d.commandeId) && ventes.has(d.commandeId))
+      .map((d) => ({
+        commandeId: d.commandeId,
+        reference: d.commande?.referenceCommande || null,
+        montant: ventes.get(d.commandeId),
+        demandeeLe: d.createdAt,
+      }));
+  }
+
   /** Les trois conditions de l'en-tête, en une seule phrase de code. */
   static estDue(commande) {
     return !!commande
@@ -285,7 +346,7 @@ class PortefeuilleService {
   static async resume(vendeurId) {
     await PortefeuilleService.rattraper(vendeurId);
 
-    const [total, enAttente, verse, enCours, gele] = await Promise.all([
+    const [total, enAttente, verse, enCours, gele, gelees] = await Promise.all([
       MouvementPortefeuille.sum('montant', { where: { vendeurId } }),
       // Encaissé mais pas encore livré : l'argent arrive, il n'est pas dû.
       Commande.sum('montantTotal', {
@@ -302,6 +363,9 @@ class PortefeuilleService {
         order: [['created_at', 'DESC']],
       }),
       PortefeuilleService.montantGele(vendeurId),
+      // Le détail du gel : sans lui, le vendeur lit un montant bloqué sans
+      // savoir quelle commande le bloque, ni quoi faire pour le débloquer.
+      PortefeuilleService.commandesGelees(vendeurId),
     ]);
 
     const solde = argent(total || 0);
@@ -317,6 +381,7 @@ class PortefeuilleService {
       // l'écran plutôt que de laisser le vendeur compter lui-même.
       solde,
       gele,
+      commandesGelees: gelees,
       enAttente: argent(enAttente || 0),
       // Les débits sont négatifs dans le grand livre ; ce qui a été versé est
       // leur valeur absolue.

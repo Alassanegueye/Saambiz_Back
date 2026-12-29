@@ -3,6 +3,7 @@ const logger = require('../../utils/logger');
 const { Op, Sequelize, fn, col, literal } = require('sequelize');
 const sequelize = require('../../config/db');
 const includeVendeurActif = require('../../utils/includeVendeurActif');
+const ReputationService = require('../reputation/reputation.service');
 const { NotFoundError, BadRequestError } = require('../../errors/AppError');
 
 // ─── POURQUOI LES TRACES DE CE FICHIER SONT EN `debug` ET NON EN `info` ───
@@ -484,7 +485,20 @@ Merci.
     });
     if (!boutique) throw new NotFoundError('Boutique introuvable');
 
-    return { boutique, nombreFavoris: boutique.favoris.length, nombreAbonnes: boutique.favoris.length };
+    // La réputation s'AJOUTE à la réponse : aucun champ existant ne change de
+    // sens ni ne disparaît. `null` quand la boutique n'a pas encore été
+    // évaluée — l'application n'affiche alors rien, plutôt que des zéros.
+    //
+    // Lue dans la table de réputation, donc une requête sur un index unique,
+    // et non les quatre agrégations du calcul : celui-ci tourne la nuit.
+    const reputation = await ReputationService.pourBoutique(boutique.id);
+
+    return {
+      boutique,
+      reputation,
+      nombreFavoris: boutique.favoris.length,
+      nombreAbonnes: boutique.favoris.length,
+    };
   }
 
   // ==============================

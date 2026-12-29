@@ -24,6 +24,10 @@ jest.mock('../../src/models', () => ({
   Favori: {},
   ProduitImage: {},
   Boutique_: {},
+  // La fiche porte désormais la réputation de la boutique. Non évaluée ici :
+  // ce fichier ne teste que l'adresse du site, et une boutique sans
+  // réputation est un état normal, pas une absence à combler.
+  ReputationBoutique: { findOne: jest.fn().mockResolvedValue(null) },
 }));
 jest.mock('../../src/config/db', () => ({
   transaction: jest.fn(),

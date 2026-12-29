@@ -8,6 +8,7 @@ const choisirDansTable = require('../../utils/choixDansTable');
 const rechercheFloue = require('./rechercheFloue');
 const VarianteService = require('../produits/variante.service');
 const AvisService = require('../avis/avis.service');
+const ReputationService = require('../reputation/reputation.service');
 const { videoPublique } = require('../../utils/video');
 
 /**
@@ -467,9 +468,14 @@ class CatalogueService {
     });
     if (!b) throw new NotFoundError("Cette boutique n'existe pas ou n'est plus en ligne.");
     const brut = b.toJSON();
-    const [nombreProduits, avis] = await Promise.all([
+    const [nombreProduits, avis, reputation] = await Promise.all([
       Produit.count({ where: { vendeurId: b.vendeurId, statut: 'approuve' } }),
       Avis.findAll({ where: { boutiqueId: b.id }, attributes: ['note'], raw: true }),
+      // Le score de fiabilité et le badge. Une lecture sur index unique : le
+      // calcul, lui, tourne la nuit (voir `reputation.service`). `null` tant
+      // que la boutique n'a pas assez d'historique — l'application n'affiche
+      // alors rien, plutôt que des zéros qui se liraient « mauvais vendeur ».
+      ReputationService.pourBoutique(b.id),
     ]);
     const notes = avis.map((a) => Number(a.note)).filter((n) => !Number.isNaN(n));
 
@@ -526,6 +532,8 @@ class CatalogueService {
         avantages: Array.isArray(blocs.avantages) ? blocs.avantages : [],
         siteUrl,
         sections,
+        // S'AJOUTE à la fiche : aucun champ existant ne change de sens.
+        reputation,
       },
     };
   }
