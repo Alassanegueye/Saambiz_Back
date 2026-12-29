@@ -5,6 +5,7 @@ const PaiementService = require('../../services/paiement/paiement.service');
 const OrangeMoneyService = require('../../services/paiement/orangeMoney.service');
 const asyncHandler = require('../../middlewares/asyncHandler');
 const { BadRequestError, ForbiddenError, NotFoundError } = require('../../errors/AppError');
+const { tracerAlerte } = require('../../utils/journalActions');
 
 const METHODES_SUPPORTEES = ['orange_money', 'wave'];
 
@@ -55,6 +56,19 @@ exports.payer = asyncHandler(async (req, res) => {
 // change rien.
 exports.webhookWave = async (req, res) => {
   if (!WaveService.signatureValide(req.headers['wave-signature'], req.rawBody)) {
+    // CE REFUS NE LAISSAIT AUCUNE TRACE. Orange journalise le sien depuis
+    // toujours (`webhook_orange_signature_invalide`) ; Wave répondait 401 en
+    // silence. Les deux causes possibles méritent pourtant d'être vues : soit
+    // quelqu'un envoie de fausses confirmations de paiement à cette adresse
+    // publique, soit notre clé ne correspond plus à celle de Wave — et dans
+    // ce second cas AUCUN paiement Wave n'est plus confirmé, ce qui doit se
+    // voir en minutes, pas en jours de réclamations.
+    tracerAlerte('paiement.webhook_signature_invalide', {
+      operateur: 'wave',
+      reference: req.body?.data?.client_reference,
+      ip: req.ip,
+      signaturePresente: Boolean(req.headers['wave-signature']),
+    });
     return res.status(401).json({ success: false, message: 'Signature invalide' });
   }
   const { type, data } = req.body || {};
@@ -92,8 +106,13 @@ exports.webhook = async (req, res) => {
     // Valider que la notification vient bien d'Orange
     const estValide = OrangeMoneyService.validerSignature(req);
     if (!estValide) {
-      logger.warn('webhook_orange_signature_invalide', {
-        orderId: req.body?.order_id,
+      // Même événement que côté Wave, donc même marqueur : une fausse
+      // notification ne doit pas se chercher à deux endroits selon
+      // l'opérateur.
+      tracerAlerte('paiement.webhook_signature_invalide', {
+        operateur: 'orange_money',
+        reference: req.body?.order_id,
+        ip: req.ip,
       });
       return res.status(400).json({ success: false, message: "Notification invalide" });
     }

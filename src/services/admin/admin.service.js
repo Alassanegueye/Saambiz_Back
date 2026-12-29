@@ -10,6 +10,7 @@ const bcrypt = require('bcryptjs');
 const { generatePassword } = require('../../utils/generatePassword');
 const { bcryptConfig } = require('../../config/security');
 const { sendAccesUtilisateurEmail, sendCertificationEmail } = require('../resend.service');
+const { tracerAction } = require('../../utils/journalActions');
 
 /**
  * Les trois états d'un abonnement, dans l'ordre de l'énumération du modèle.
@@ -993,15 +994,18 @@ class AdminService {
       statut: 'actif'
     });
 
-    // Audit trail
-    logger.info('AUDIT:abonnementManuel', {
-      action: 'abonnement_manuel',
+    // Un abonnement offert, donc du chiffre d'affaires auquel on renonce :
+    // c'est bien une action sensible, et elle rejoint le marqueur commun.
+    //
+    // Elle portait son propre message (`AUDIT:abonnementManuel`) et l'adresse
+    // du vendeur en clair. Le message la rendait invisible à qui cherche
+    // « toutes les actions sensibles », et l'adresse n'apprenait rien que
+    // `vendeurId` ne dise déjà — un journal n'a pas à tenir l'annuaire.
+    tracerAction('abonnement.offert', {
       adminId,
       vendeurId,
-      vendeurEmail: vendeur.email,
       abonnementId: abonnement.id,
       dateFin,
-      at: new Date().toISOString(),
     });
 
     return { message: 'Abonnement gratuit accordé avec succès', abonnement };

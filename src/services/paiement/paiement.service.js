@@ -9,6 +9,7 @@ const NotificationService = require('../notifications/notification.service');
 const { v4: uuidv4 } = require('uuid');
 const { NotFoundError } = require('../../errors/AppError');
 const echecIgnore = require('../../utils/echecIgnore');
+const { tracerAction, tracerAlerte } = require('../../utils/journalActions');
 
 class PaiementService {
 
@@ -68,6 +69,24 @@ class PaiementService {
 
       await t.commit();
 
+      // LE DÉBUT DU FIL. Un paiement qui n'arrive jamais à son terme laisse
+      // une ligne `paiement.initie` sans `paiement.confirme` ni
+      // `paiement.refuse` : c'est précisément ce qu'on cherche quand un client
+      // dit « j'ai payé » et que la commande est restée en attente. Sans cette
+      // ligne, on ne sait même pas si l'appel à l'opérateur a eu lieu.
+      //
+      // `referencePaiement` est l'`order_id` envoyé à l'opérateur : c'est la
+      // clé commune au journal SaamBiz et au tableau de bord Orange / Wave.
+      tracerAction('paiement.initie', {
+        paiementId: paiement.id,
+        utilisateurId,
+        methode,
+        montant: Number(montant),
+        type,
+        commandeId,
+        reference: orderId,
+      });
+
       return {
         paiement,
         providerData,
@@ -75,6 +94,17 @@ class PaiementService {
 
     } catch (err) {
       await t.rollback();
+      // L'OPÉRATEUR N'A PAS RÉPONDU, OU A REFUSÉ D'OUVRIR LA SESSION. Rien
+      // n'est débité, mais le client voit « paiement impossible » : sans cette
+      // ligne, la panne est indiscernable d'un client qui renonce.
+      tracerAlerte('paiement.initiation_echouee', {
+        utilisateurId,
+        methode,
+        montant: Number(montant),
+        type,
+        commandeId,
+        motif: err?.message,
+      });
       throw err;
     }
   }
@@ -96,12 +126,30 @@ class PaiementService {
       }
 
       if (!paiement) {
+        // L'OPÉRATEUR CONFIRME UN PAIEMENT QU'ON NE RECONNAÎT PAS. Soit la
+        // notification ne nous était pas destinée, soit la référence a été
+        // perdue, soit quelqu'un rejoue une notification fabriquée. Les trois
+        // méritent d'être vues : de l'argent a changé de main quelque part.
+        tracerAlerte('paiement.notification_orpheline', {
+          transactionId,
+          reference: orderId,
+          statutAnnonce: status,
+          montantRecu: montantRecu === null ? undefined : Number(montantRecu),
+        });
         throw new NotFoundError("Paiement introuvable — transactionId ou orderId inconnu");
       }
 
       // Idempotence : si déjà traité, ne rien faire
       if (paiement.statut === 'success' || paiement.statut === 'failed') {
         await t.rollback();
+        // Un doublon est normal (les deux opérateurs rejouent la notification
+        // jusqu'au 2xx) : la ligne reste en `info`. Elle sert à expliquer
+        // pourquoi trois notifications n'ont produit qu'un seul abonnement.
+        tracerAction('paiement.notification_rejouee', {
+          paiementId: paiement.id,
+          reference: paiement.referencePaiement,
+          statutRetenu: paiement.statut,
+        });
         return paiement;
       }
 
@@ -113,6 +161,43 @@ class PaiementService {
       paiement.statut = isSuccess ? 'success' : 'failed';
       paiement.datePaiement = new Date();
       await paiement.save({ transaction: t });   // maintenant dans la transaction
+
+      // LE VERDICT, AVEC SA RAISON — ET APRÈS LE COMMIT SEULEMENT.
+      //
+      // Deux précautions tiennent dans ces quelques lignes. D'abord
+      // `afterCommit` : écrite ici, en pleine transaction, la ligne
+      // « paiement confirmé » serait émise même si le commit échouait ensuite,
+      // et le journal affirmerait un encaissement que la base n'a pas gardé.
+      //
+      // Ensuite la lecture TARDIVE de `paiement.statut`. Le verdict n'est pas
+      // définitif à cet endroit : la branche « abonnement » ci-dessous peut
+      // encore basculer un succès en échec quand le montant reçu n'atteint pas
+      // le prix de l'abonnement. En relisant le statut au moment où la ligne
+      // part, on journalise la décision finale, pas une décision intermédiaire.
+      //
+      // « Refusé » tout court renvoie le support vers l'opérateur ;
+      // `montant_insuffisant` avec les deux chiffres se règle en une phrase.
+      t.afterCommit(() => {
+        const commun = {
+          paiementId: paiement.id,
+          utilisateurId: paiement.utilisateurId,
+          methode: paiement.methode,
+          montant: Number(paiement.montant),
+          type: paiement.type,
+          commandeId: paiement.commandeId,
+          reference: paiement.referencePaiement,
+        };
+        if (paiement.statut === 'success') {
+          tracerAction('paiement.confirme', commun);
+        } else {
+          tracerAlerte('paiement.refuse', {
+            ...commun,
+            raison: paiement.metadata?.raisonEchec
+              || (montantInsuffisant ? 'montant_insuffisant' : `statut_operateur_${status}`),
+            montantRecu: montantRecu === null ? undefined : Number(montantRecu),
+          });
+        }
+      });
 
       // UN PAIEMENT QUI ÉCHOUE SE DIT. Sans cela, la commande resterait « en
       // attente » sans un mot : le client ne saurait pas si son argent est

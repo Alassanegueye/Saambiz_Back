@@ -119,7 +119,12 @@ describe('Un abonnement payé', () => {
     await PaiementService.confirmerPaiement({ transactionId: 'tx-1', status: 'SUCCESS' });
     await vider();
 
-    expect(t.hooks).toHaveLength(1);
+    // DES HOOKS SONT POSÉS, AUCUN N'A JOUÉ. On comptait ici « exactement un
+    // hook » : ce chiffre n'énonçait rien d'utile et s'est mis à mentir dès
+    // qu'un second `afterCommit` a été ajouté au service (la journalisation du
+    // verdict du paiement). Ce que le test veut dire, c'est que l'envoi est
+    // différé au commit — donc : au moins un hook en attente, et rien de parti.
+    expect(t.hooks.length).toBeGreaterThan(0);
     expect(mockEmailConfirme).not.toHaveBeenCalled();
     expect(mockCreerNotification).not.toHaveBeenCalled();
   });
@@ -213,7 +218,9 @@ describe('Un paiement qui échoue', () => {
     await PaiementService.confirmerPaiement({ transactionId: 'tx-1', status: 'FAILED' });
     await vider();
 
-    expect(t.hooks).toHaveLength(1);
+    // Même raison qu'au-dessus : ce qui compte est qu'aucun hook n'ait joué,
+    // pas combien il y en a.
+    expect(t.hooks.length).toBeGreaterThan(0);
     expect(mockCreerNotification).not.toHaveBeenCalled();
   });
 });

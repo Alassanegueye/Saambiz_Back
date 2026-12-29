@@ -54,6 +54,9 @@ jest.mock('../../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), e
 
 const PortefeuilleService = require('../../src/services/portefeuille/portefeuille.service');
 const VersementService = require('../../src/services/portefeuille/versement.service');
+// Le logger est déjà remplacé ci-dessus : on récupère ici le faux, pour lire
+// ce que le service a écrit dans les journaux du serveur.
+const logger = require('../../src/utils/logger');
 
 const VENDEUR = 'vendeur-1';
 
@@ -473,6 +476,62 @@ describe('Traiter une demande', () => {
     await expect(
       VersementService.traiter('v-1', 'admin-1', { statut: 'payee' }),
     ).resolves.toMatchObject({ statut: 'payee' });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────
+  //  LA TRACE DANS LES JOURNAUX DU SERVEUR
+  //
+  //  Décider d'envoyer de l'argent à un vendeur ne laissait, jusqu'ici, que
+  //  la ligne HTTP « PATCH /versements/… → 200 » : ni montant, ni vendeur,
+  //  ni administrateur, et pas même de quoi distinguer un paiement d'un
+  //  refus. En cas de litige, il n'y avait rien à relire.
+  //
+  //  Ces trois tests gèlent ce qui doit rester lisible sur le serveur.
+  // ─────────────────────────────────────────────────────────────────────
+
+  test('un virement payé laisse sa trace, avec qui l’a validé et combien', async () => {
+    mockVersement.findByPk.mockResolvedValue(ligne());
+
+    await VersementService.traiter('v-1', 'admin-1', { statut: 'payee', reference: 'TX-99' });
+
+    expect(logger.info).toHaveBeenCalledWith('action_sensible', expect.objectContaining({
+      action: 'versement.paye',
+      versementId: 'v-1',
+      vendeurId: VENDEUR,
+      adminId: 'admin-1',
+      montant: 25000,
+      methode: 'wave',
+      // Le numéro du virement chez l'opérateur : la seule valeur qui relie
+      // cette décision à un mouvement d'argent constatable hors de notre base.
+      reference: 'TX-99',
+    }));
+  });
+
+  test('un refus laisse sa trace, avec son motif', async () => {
+    mockVersement.findByPk.mockResolvedValue(ligne());
+
+    await VersementService.traiter('v-1', 'admin-1', {
+      statut: 'rejetee', motifRejet: 'Numéro Wave inactif.',
+    });
+
+    expect(logger.info).toHaveBeenCalledWith('action_sensible', expect.objectContaining({
+      action: 'versement.rejete',
+      versementId: 'v-1',
+      adminId: 'admin-1',
+      motifRejet: 'Numéro Wave inactif.',
+    }));
+  });
+
+  test('le numéro de téléphone du vendeur ne part pas dans les journaux', async () => {
+    // Un journal de production se lit chez l'hébergeur et dans tout export
+    // qui en sort. Il n'a pas à tenir l'annuaire des vendeurs : `vendeurId`
+    // suffit à retrouver qui c'est, en base, quand on en a le droit.
+    mockVersement.findByPk.mockResolvedValue(ligne());
+
+    await VersementService.traiter('v-1', 'admin-1', { statut: 'payee' });
+
+    const ecrit = JSON.stringify(logger.info.mock.calls);
+    expect(ecrit).not.toContain('771234567');
   });
 });
 

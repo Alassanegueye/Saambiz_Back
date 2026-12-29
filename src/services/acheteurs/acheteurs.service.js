@@ -5,6 +5,26 @@ const sequelize = require('../../config/db');
 const includeVendeurActif = require('../../utils/includeVendeurActif');
 const { NotFoundError, BadRequestError } = require('../../errors/AppError');
 
+// ─── POURQUOI LES TRACES DE CE FICHIER SONT EN `debug` ET NON EN `info` ───
+//
+// « Produits trouvés: 10 », « Boutique ID: … », « Query vide » : seize traces
+// de mise au point, écrites au niveau `info`, donc ÉMISES EN PRODUCTION. Elles
+// se trouvaient sur les routes les plus fréquentées de toute l'application —
+// la liste des produits, la recherche, le détail d'une boutique. Chaque
+// affichage d'écran d'accueil en produisait deux ou trois.
+//
+// Ce n'est pas un problème de performance, c'est un problème de lisibilité :
+// elles noyaient le journal, et avec lui les lignes qu'on y cherche vraiment
+// (`action_sensible`, `erreur_non_geree`). Un journal qu'on renonce à lire ne
+// sert à rien.
+//
+// En `debug`, elles restent écrites dans le code et disponibles à la demande —
+// le niveau par défaut est `info` (voir `utils/logger.js`), il suffit de poser
+// `LOG_LEVEL=debug` pour les revoir — mais elles se taisent en production.
+//
+// Les `logger.error` du même fichier, eux, ne bougent pas : une erreur reste
+// une erreur.
+
 // La taille de page vient de l'unique source, `utils/paginate` : dix, comme
 // partout ailleurs dans l'application.
 const { paginate, LIMITE_DEFAUT } = require('../../utils/paginate');
@@ -58,7 +78,7 @@ class AcheteurService {
   // ==============================
   static async listerTousProduits(acheteurId, page = 1) {
     try {
-      logger.info("[listerTousProduits] page:", page);
+      logger.debug("[listerTousProduits] page:", page);
 
       const { limit, offset } = paginate(page);
       const vendeurIds = await this._vendeurIdsSuivis(acheteurId);
@@ -80,7 +100,7 @@ class AcheteurService {
         order: [['createdAt', 'DESC']]
       });
 
-      logger.info("Produits trouvés:", rows.length);
+      logger.debug("Produits trouvés:", rows.length);
 
       return {
         produits: rows,
@@ -100,12 +120,12 @@ class AcheteurService {
   // ==============================
   static async rechercherProduits(acheteurId, query, page = 1) {
     try {
-      logger.info("Recherche:", query);
+      logger.debug("Recherche:", query);
 
       const { limit, offset } = paginate(page);
 
       if (!query || !query.trim()) {
-        logger.info("Query vide");
+        logger.debug("Query vide");
         return { produits: [], total: 0, page, pages: 0 };
       }
 
@@ -137,7 +157,7 @@ class AcheteurService {
         order: [['nom', 'ASC']]
       });
 
-      logger.info("Résultats recherche:", rows.length);
+      logger.debug("Résultats recherche:", rows.length);
 
       return {
         produits: rows,
@@ -157,10 +177,10 @@ class AcheteurService {
   // ==============================
   static async filtrerParVille(acheteurId, ville, page = 1) {
     try {
-      logger.info("Ville filtre:", ville);
+      logger.debug("Ville filtre:", ville);
 
       if (!ville || !ville.trim()) {
-        logger.info("Ville vide");
+        logger.debug("Ville vide");
         return { produits: [], total: 0, page, pages: 0 };
       }
 
@@ -195,7 +215,7 @@ class AcheteurService {
         order: [['createdAt', 'DESC']]
       });
 
-      logger.info("Produits ville:", rows.length);
+      logger.debug("Produits ville:", rows.length);
 
       return {
         produits: rows,
@@ -256,11 +276,11 @@ class AcheteurService {
       });
 
       if (!produit) {
-        logger.info("Produit introuvable");
+        logger.debug("Produit introuvable");
         throw new NotFoundError('Produit non trouvé ou vendeur inactif');
       }
 
-      logger.info("Produit trouvé");
+      logger.debug("Produit trouvé");
 
       let tel =
         produit.vendeur.boutiques?.[0]?.telephone ||
@@ -293,7 +313,7 @@ Merci.
 
       const url = `https://wa.me/${tel}?text=${encodeURIComponent(message)}`;
 
-      logger.info("WhatsApp URL généré");
+      logger.debug("WhatsApp URL généré");
 
       return url;
 
@@ -308,7 +328,7 @@ Merci.
   // ==============================
   static async listerBoutiques(page = 1) {
     try {
-      logger.info("Liste boutiques page:", page);
+      logger.debug("Liste boutiques page:", page);
 
       const { limit, offset } = paginate(page);
 
@@ -323,7 +343,7 @@ Merci.
         order: [['createdAt', 'DESC']]
       });
 
-      logger.info("Boutiques trouvées:", rows.length);
+      logger.debug("Boutiques trouvées:", rows.length);
 
       // Injecter la note moyenne + le nombre d'avis de chaque boutique
       const AvisService = require('../avis/avis.service');
@@ -352,12 +372,12 @@ Merci.
   // ==============================
   static async getProduitsByBoutique(boutiqueId, page = 1) {
     try {
-      logger.info("Boutique ID:", boutiqueId);
+      logger.debug("Boutique ID:", boutiqueId);
 
       const boutique = await Boutique.findByPk(boutiqueId);
 
       if (!boutique) {
-        logger.info("Boutique introuvable");
+        logger.debug("Boutique introuvable");
         throw new NotFoundError('Boutique introuvable');
       }
 
@@ -389,7 +409,7 @@ Merci.
         order: [['createdAt', 'DESC']]
       });
 
-      logger.info("Produits boutique:", rows.length);
+      logger.debug("Produits boutique:", rows.length);
 
       return {
         boutique,

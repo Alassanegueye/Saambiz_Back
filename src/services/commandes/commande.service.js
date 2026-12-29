@@ -17,6 +17,7 @@ const PanierService = require('../panier/panier.service');
 const PortefeuilleService = require('../portefeuille/portefeuille.service');
 const VarianteService = require('../produits/variante.service');
 const { resoudreVariante, stockTotal } = require('../../utils/variantes');
+const { tracerAction } = require('../../utils/journalActions');
 
 /**
  * Un montant tel qu'on le lit sur un écran verrouillé : « 5 500 FCFA ».
@@ -618,6 +619,23 @@ class CommandeService {
       if (origine !== 'dashboard') {
         CommandeService._notifierVendeurNouvelleCommande(commande).catch(echecIgnore('notification nouvelle commande au vendeur'));
       }
+      // `origine` distingue une commande passée dans l'application, sur le
+      // site d'une boutique, ou saisie par le vendeur lui-même. C'est ce qui
+      // permet, en cas de pic de commandes douteuses, de dire par quelle
+      // porte elles sont entrées.
+      tracerAction('commande.creee', {
+        commandeId: commande.id,
+        reference: commande.referenceCommande,
+        acheteurId: commande.acheteurId,
+        vendeurId: commande.vendeurId,
+        montant: Number(commande.montantTotal),
+        lignes: lignesData.length,
+        origine,
+        modePaiement,
+        modeLivraison,
+        statut: commande.statut,
+      });
+
       CommandeService._historiser({
         commandeId: commande.id,
         auteurId: commande.acheteurId,
@@ -700,6 +718,25 @@ class CommandeService {
       // `afterCommit` ne se déclenche jamais sur un rollback, et vaut pour les
       // deux cas — transaction à nous, ou transaction de l'appelant.
       t.afterCommit(() => {
+        // L'ENCAISSEMENT VU DU CÔTÉ COMMANDE. La ligne `paiement.confirme`
+        // dit que l'opérateur a payé ; celle-ci dit que la commande en a
+        // tiré les conséquences — stock décrémenté, facture émise. Quand les
+        // deux ne se suivent pas dans le journal, on sait tout de suite de
+        // quel côté chercher.
+        tracerAction('commande.payee', {
+          commandeId: commande.id,
+          reference: commande.referenceCommande,
+          acheteurId: commande.acheteurId,
+          vendeurId: commande.vendeurId,
+          montant: Number(commande.montantTotal),
+          statut: commande.statut,
+          source: 'passerelle',
+          // Un paiement arrivé après annulation : l'argent est encaissé mais
+          // la commande ne repart pas. C'est un remboursement à faire, et
+          // c'est la seule trace qui le signale.
+          commandeAbandonnee: abandonnee || undefined,
+        });
+
         CommandeService._historiser({
           commandeId: commande.id,
           auteurRole: 'systeme',
@@ -997,6 +1034,15 @@ class CommandeService {
     commande.statut = nouveauStatut;
     await commande.save();
 
+    tracerAction('commande.statut_change', {
+      commandeId: commande.id,
+      reference: commande.referenceCommande,
+      vendeurId,
+      acheteurId: commande.acheteurId,
+      statutAvant,
+      statutApres: nouveauStatut,
+    });
+
     CommandeService._historiser({
       commandeId: commande.id,
       auteurId: vendeurId,
@@ -1099,6 +1145,20 @@ class CommandeService {
       // la main vaut une pièce comptable, et le client y a droit autant que
       // s'il avait payé par Wave.
       await FactureService.emettreApresPaiement(verrouillee.id, t);
+
+      // DÉCLARATIF, et c'est pourquoi il se journalise. Aucune passerelle ne
+      // vient confirmer qu'un paiement en main propre a bien eu lieu : c'est
+      // le vendeur seul qui l'affirme, et cette ligne est la seule preuve
+      // qu'il l'a affirmé, à telle heure, sur telle commande.
+      tracerAction('commande.payee', {
+        commandeId: verrouillee.id,
+        reference: verrouillee.referenceCommande,
+        acheteurId: verrouillee.acheteurId,
+        vendeurId,
+        montant: Number(verrouillee.montantTotal),
+        statut: verrouillee.statut,
+        source: 'main_propre',
+      });
 
       CommandeService._historiser({
         commandeId: verrouillee.id,
@@ -1352,6 +1412,22 @@ class CommandeService {
       await commande.save({ transaction: t });
 
       await t.commit();
+
+      // QUI a annulé est la première question posée quand un acheteur et un
+      // vendeur se contredisent sur une commande disparue. `parQui` la
+      // tranche, et le stock rendu explique le reste.
+      tracerAction('commande.annulee', {
+        commandeId: commande.id,
+        reference: commande.referenceCommande,
+        parQui,
+        auteurId,
+        acheteurId: commande.acheteurId,
+        vendeurId: commande.vendeurId,
+        montant: Number(commande.montantTotal),
+        statutAvant,
+        statutApres: statutFinal,
+        motif: commande.annulationMotif,
+      });
 
       CommandeService._historiser({
         commandeId: commande.id,

@@ -125,9 +125,19 @@ describe('un jeton consommé qui revient hors du délai de grâce', () => {
 
     // « Pourquoi ai-je été déconnecté » doit avoir une réponse dans les
     // journaux, avec de quoi reconnaître l'appareil qui a rejoué.
+    //
+    // LE MARQUEUR EST COMMUN À TOUTES LES ACTIONS SENSIBLES. L'événement
+    // portait un message à lui (`refresh_rejeu_detecte`), introuvable pour qui
+    // relit « toutes les actions sensibles » après un incident — c'est
+    // pourtant la première ligne qu'on y cherche. Le nom de l'événement est
+    // passé dans le champ `action` ; ce qu'affirme ce test n'a pas changé.
     expect(logger.warn).toHaveBeenCalledWith(
-      'refresh_rejeu_detecte',
-      expect.objectContaining({ utilisateurId: UID, userAgent: 'curl/8.4' }),
+      'action_sensible',
+      expect.objectContaining({
+        action: 'session.rejeu_detecte',
+        utilisateurId: UID,
+        appareil: 'curl/8.4',
+      }),
     );
   });
 

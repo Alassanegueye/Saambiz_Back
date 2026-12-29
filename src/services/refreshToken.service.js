@@ -4,6 +4,7 @@ const { RefreshToken } = require('../models');
 const { jwtConfig, refreshTokenConfig } = require('../config/security');
 const logger = require('../utils/logger');
 const echecIgnore = require('../utils/echecIgnore');
+const { tracerAlerte } = require('../utils/journalActions');
 
 /**
  * Cycle de vie des jetons de rafraîchissement.
@@ -259,11 +260,15 @@ class RefreshTokenService {
         const rejeu = await this._rejeuDetecte(ancienToken);
         if (rejeu) {
           const revoquees = await this.revoquerFamille(rejeu);
-          logger.warn('refresh_rejeu_detecte', {
+          // LE SIGNAL DE VOL LE PLUS FIABLE DE TOUT LE SERVEUR : un jeton
+          // déjà consommé qui revient. Il portait son propre message, donc
+          // il manquait à qui relit « toutes les actions sensibles » après un
+          // incident — c'est pourtant la première ligne qu'on y cherche.
+          tracerAlerte('session.rejeu_detecte', {
             utilisateurId: rejeu.utilisateurId,
             famille: rejeu.famille || rejeu.id,
-            revoquees,
-            userAgent: (contexte.userAgent || '').slice(0, 160) || null,
+            sessionsRevoquees: revoquees,
+            appareil: (contexte.userAgent || '').slice(0, 160) || null,
             ip: contexte.ip || null,
           });
           return {

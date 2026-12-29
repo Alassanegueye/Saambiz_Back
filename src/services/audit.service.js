@@ -3,10 +3,33 @@
 const { AuditLog, Utilisateur } = require('../models');
 const { Op, fn, col, literal } = require('sequelize');
 const logger = require('../utils/logger');
+const { tracerAction } = require('../utils/journalActions');
 
 class AuditService {
 
+  /**
+   * Trace une action dans le journal d'audit — EN BASE ET SUR LA SORTIE
+   * STANDARD, les deux, et pour deux raisons différentes.
+   *
+   * En base : c'est ce que montre le back-office, filtrable par admin, par
+   * action et par période. C'est l'outil du quotidien.
+   *
+   * Sur la sortie standard : c'est ce qui reste quand la base ne répond plus,
+   * quand on vient de la restaurer, ou quand la ligne a été effacée. Un seul
+   * `tracerAction` ici couvre d'un coup les vingt-six actions tracées par
+   * `admin.controller` plus celles de la configuration, du centre d'aide et de
+   * la suppression de compte — les instrumenter une par une aurait fait
+   * trente appels à maintenir, et le prochain `tracer(...)` ajouté au
+   * contrôleur aurait été oublié.
+   *
+   * Le préfixe est `audit.` et non `admin.` : cette méthode sert aussi à la
+   * suppression de compte en libre-service, où l'acteur est l'utilisateur
+   * lui-même. `adminId` y désigne alors l'auteur, pas un administrateur —
+   * le nom du champ est hérité, on ne le renomme pas ici.
+   */
   static async enregistrer({ adminId, action, cible, cibleId, details }) {
+    tracerAction(`audit.${action}`, { auteurId: adminId, cible, cibleId, details });
+
     try {
       await AuditLog.create({ adminId, action, cible, cibleId, details });
     } catch (err) {

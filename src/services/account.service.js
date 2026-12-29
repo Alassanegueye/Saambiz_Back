@@ -11,6 +11,7 @@ const AuditService = require('./audit.service');
 const { NotFoundError, TooManyRequestsError } = require('../errors/AppError');
 const { normaliserTelephone, erreurTelephone, variantesTelephone } = require('../utils/telephone');
 const { estEmailValide } = require('../utils/email');
+const { tracerAction, tracerAlerte, masquerIdentifiant } = require('../utils/journalActions');
 
 // Protection brute-force OTP par email (en mémoire — Redis recommandé en prod)
 const _otpAttempts = new Map();
@@ -126,10 +127,23 @@ class AccountService {
     if (!utilisateur) throw new NotFoundError('Utilisateur introuvable');
 
     const valid = await bcrypt.compare(ancienMdp, utilisateur.mot_de_passe);
-    if (!valid) return { success: false, message: 'Ancien mot de passe incorrect' };
+    if (!valid) {
+      // Session valide, ancien mot de passe faux : signature d'un jeton volé.
+      tracerAlerte('mot_de_passe.echec_verification', {
+        utilisateurId: userId,
+        sessionId: contexte.sessionId,
+      });
+      return { success: false, message: 'Ancien mot de passe incorrect' };
+    }
 
     const hash = await bcrypt.hash(nouveauMdp, bcryptConfig.saltRounds);
     await utilisateur.update({ mot_de_passe: hash });
+
+    tracerAction('mot_de_passe.change', {
+      utilisateurId: userId,
+      role: utilisateur.role,
+      portee: contexte.sessionId ? 'autres_sessions' : 'aucune_session_fermee',
+    });
 
     const RefreshTokenService = require('./refreshToken.service');
     if (!contexte.sessionId) {
@@ -160,6 +174,14 @@ class AccountService {
 
     const utilisateur = await Utilisateur.findOne({ where: { email: adresse } });
     if (!utilisateur) {
+      // La RÉPONSE reste volontairement identique (pas d'oracle d'énumération),
+      // mais le JOURNAL, lui, dit la vérité : une rafale de « mot de passe
+      // oublié » sur des adresses inconnues est un balayage, et sans cette
+      // ligne il serait rigoureusement invisible — la réponse étant la même
+      // qu'un succès, le journal HTTP ne montre que des 200.
+      tracerAlerte('mot_de_passe.code_demande_adresse_inconnue', {
+        identifiant: masquerIdentifiant(adresse),
+      });
       return { success: true, message: 'Si cet email existe, un code OTP a été envoyé' };
     }
 
@@ -182,6 +204,11 @@ class AccountService {
       }
     }
 
+    tracerAction('mot_de_passe.code_demande', {
+      utilisateurId: utilisateur.id,
+      role: utilisateur.role,
+    });
+
     return { success: true, message: 'Si cet email existe, un code OTP a été envoyé' };
   }
 
@@ -203,13 +230,25 @@ class AccountService {
     // a saisie, et `forgotPassword` lui a déjà répondu « si cet email
     // existe… ». Une seule phrase, donc, pour l'adresse inconnue, le compte
     // fermé, le code absent, expiré ou faux.
-    const refus = { success: false, message: 'Code OTP invalide ou expiré' };
+    // LE MESSAGE EST UN, LE JOURNAL EST PRÉCIS. L'appelant reçoit toujours la
+    // même phrase — c'est tout l'objet de A-04 — mais le serveur, lui, note
+    // laquelle des quatre causes s'est présentée. Sans cette distinction, un
+    // code faux essayé cinquante fois et cinquante adresses inconnues
+    // laissaient exactement la même trace : aucune.
+    const refuser = (raison, utilisateurId) => {
+      tracerAlerte('mot_de_passe.reinitialisation_refusee', {
+        raison,
+        utilisateurId,
+        identifiant: utilisateurId ? undefined : masquerIdentifiant(adresse),
+      });
+      return { success: false, message: 'Code OTP invalide ou expiré' };
+    };
 
     const utilisateur = await Utilisateur.findOne({ where: { email: adresse } });
-    if (!utilisateur) return refus;
+    if (!utilisateur) return refuser('adresse_inconnue');
     // Un compte supprimé ne peut plus se connecter : lui réinitialiser son
     // mot de passe n'a pas de sens, et le dire désignerait l'adresse.
-    if (utilisateur.compteSupprime) return refus;
+    if (utilisateur.compteSupprime) return refuser('compte_supprime', utilisateur.id);
 
     const otpRecord = await UserOtp.findOne({
       where: {
@@ -218,10 +257,10 @@ class AccountService {
       }
     });
 
-    if (!otpRecord) return refus;
+    if (!otpRecord) return refuser('code_absent_ou_expire', utilisateur.id);
 
     const valid = await bcrypt.compare(otp, otpRecord.otpHash);
-    if (!valid) return refus;
+    if (!valid) return refuser('code_incorrect', utilisateur.id);
 
     _resetOtpLimit(adresse); // succès — réinitialiser le compteur
 
@@ -239,6 +278,16 @@ class AccountService {
     const RefreshTokenService = require('./refreshToken.service');
     await RefreshTokenService.revoquerTout(utilisateur.id);
     require('./socket.service').couperSocketsUtilisateur(utilisateur.id);
+
+    // La prise de contrôle légitime d'un compte. C'est aussi, mot pour mot, le
+    // geste final d'une prise de contrôle illégitime : cette ligne et la
+    // `connexion.reussie` qui la suit sont ce qu'on relit en premier quand un
+    // vendeur dit « je n'ai plus accès à mon compte ».
+    tracerAction('mot_de_passe.reinitialise', {
+      utilisateurId: utilisateur.id,
+      role: utilisateur.role,
+      portee: 'toutes_les_sessions',
+    });
 
     return {
       success: true,
@@ -306,6 +355,18 @@ class AccountService {
       // Le compte est fermé : ses sockets ouverts n'ont plus à recevoir
       // messages ni notifications.
       require('../services/socket.service').couperSocketsUtilisateur(userId);
+
+      // LA TRACE QUI DOIT SURVIVRE AU COMPTE. Celle du journal d'audit, juste
+      // en dessous, vit dans la même base que le compte supprimé : elle suffit
+      // tant que la base va bien, et disparaît avec elle. Celle-ci part sur la
+      // sortie standard, donc chez l'hébergeur — c'est la seule qui répond
+      // encore à « qui a fermé ce compte, et quand » après une restauration.
+      tracerAction('compte.supprime', {
+        utilisateurId: userId,
+        role: utilisateur.role,
+        via: 'libre_service',
+        motif: motif || undefined,
+      });
 
       // Journal interne du motif de suppression (analytics) — ne doit jamais faire échouer l'opération
       AuditService.enregistrer({

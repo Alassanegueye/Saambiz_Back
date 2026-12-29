@@ -3,6 +3,7 @@ const InscriptionService = require('./inscription.service');
 const { sendWelcomeEmail, sendVerificationEmail } = require('./resend.service');
 const logger = require('../utils/logger');
 const echecIgnore = require('../utils/echecIgnore');
+const { tracerAction, tracerAlerte, masquerIdentifiant } = require('../utils/journalActions');
 
 const bcrypt = require('bcryptjs');
 const { randomInt } = require('crypto');
@@ -202,6 +203,16 @@ class AuthService {
 
       await t.commit();
 
+      // APRÈS LE COMMIT, et seulement s'il a lieu : une inscription annulée
+      // par un rollback ne doit pas laisser de ligne « compte créé ».
+      tracerAction('compte.cree', {
+        utilisateurId: utilisateur.id,
+        role: utilisateur.role,
+        via: 'inscription',
+        boutiqueId: boutiqueCreated?.id,
+        abonnementId: abonnementData?.id,
+      });
+
       // Emails en arrière-plan (non bloquants)
       sendWelcomeEmail({
         to: emailClean,
@@ -345,6 +356,17 @@ class AuthService {
         // de dresser la liste des adresses inscrites. On paie donc le même
         // prix dans les deux cas.
         await bcrypt.compare(mot_de_passe, HASH_FACTICE);
+        // L'IDENTIFIANT TENTÉ EST CONSERVÉ, MASQUÉ. Sans lui, on verrait bien
+        // « quatre cents refus depuis cette IP » sans pouvoir dire s'il s'agit
+        // d'une personne qui se trompe de mot de passe ou d'un script qui
+        // parcourt une liste d'adresses — ce ne sont pas le même incident, et
+        // ils n'appellent pas la même réponse.
+        tracerAlerte('connexion.echouee', {
+          raison: 'identifiant_inconnu',
+          identifiant: masquerIdentifiant(identifiant),
+          ip: contexte.ip,
+          appareil: contexte.userAgent,
+        });
         return { success: false, error: 'Identifiant ou mot de passe incorrect' };
       }
 
@@ -370,14 +392,38 @@ class AuthService {
       // l'existence d'un compte à qui n'en connaît pas le mot de passe.
       const valid = await bcrypt.compare(mot_de_passe, utilisateur.mot_de_passe);
       if (!valid) {
+        // Le compte existe : on peut nommer sa victime. C'est la ligne qui
+        // permet de dire à un vendeur « quelqu'un a essayé douze fois sur
+        // votre compte hier soir », et de décider s'il faut le prévenir.
+        tracerAlerte('connexion.echouee', {
+          raison: 'mot_de_passe_incorrect',
+          utilisateurId: utilisateur.id,
+          role: utilisateur.role,
+          ip: contexte.ip,
+          appareil: contexte.userAgent,
+        });
         return { success: false, error: 'Identifiant ou mot de passe incorrect' };
       }
 
       if (utilisateur.compteSupprime) {
+        tracerAlerte('connexion.refusee', {
+          raison: 'compte_supprime',
+          utilisateurId: utilisateur.id,
+          ip: contexte.ip,
+        });
         return { success: false, error: 'Ce compte a été supprimé.' };
       }
 
       if (utilisateur.statut !== 'actif') {
+        // LE MOT DE PASSE ÉTAIT BON. Un compte suspendu dont quelqu'un connaît
+        // encore le mot de passe et continue d'essayer d'entrer n'est pas la
+        // même chose qu'un compte suspendu qu'on laisse tranquille.
+        tracerAlerte('connexion.refusee', {
+          raison: `compte_${utilisateur.statut}`,
+          utilisateurId: utilisateur.id,
+          role: utilisateur.role,
+          ip: contexte.ip,
+        });
         return { success: false, error: `Votre compte est ${utilisateur.statut}` };
       }
 
@@ -389,7 +435,20 @@ class AuthService {
       // serveur tranche maintenant lui-même, et dit pourquoi.
       if (contexte.applicationMobile) {
         const refus = refusDeRoleDansApplication(utilisateur.role);
-        if (refus) return { success: false, error: refus, interdit: true };
+        if (refus) {
+          // Un compte d'administration dont le mot de passe est connu et qu'on
+          // tente d'ouvrir DEPUIS L'APPLICATION MOBILE. Légitime (un admin qui
+          // s'est trompé d'application) ou pas du tout (un identifiant admin
+          // dans la nature, essayé sur la porte la plus accessible) — dans les
+          // deux cas ça se regarde.
+          tracerAlerte('connexion.refusee', {
+            raison: 'role_hors_application',
+            utilisateurId: utilisateur.id,
+            role: utilisateur.role,
+            ip: contexte.ip,
+          });
+          return { success: false, error: refus, interdit: true };
+        }
       }
 
       return await AuthService.ouvrirSession(utilisateur, contexte);
@@ -433,13 +492,35 @@ class AuthService {
     let nouveauCompte = false;
 
     if (utilisateur) {
+      // Les trois refus laissent la même trace que leur équivalent par mot de
+      // passe : un compte bloqué qu'on tente d'ouvrir par Google doit se voir
+      // dans le même `grep` qu'un compte bloqué qu'on tente par mot de passe.
       if (!['Acheteur', 'Vendeur'].includes(utilisateur.role)) {
+        tracerAlerte('connexion.refusee', {
+          raison: 'role_hors_connexion_sociale',
+          utilisateurId: utilisateur.id,
+          role: utilisateur.role,
+          fournisseur,
+          ip: contexte.ip,
+        });
         return { success: false, message: 'Ce compte se connecte avec son mot de passe.' };
       }
       if (utilisateur.compteSupprime) {
+        tracerAlerte('connexion.refusee', {
+          raison: 'compte_supprime',
+          utilisateurId: utilisateur.id,
+          fournisseur,
+          ip: contexte.ip,
+        });
         return { success: false, message: 'Ce compte a été supprimé.' };
       }
       if (utilisateur.statut !== 'actif') {
+        tracerAlerte('connexion.refusee', {
+          raison: `compte_${utilisateur.statut}`,
+          utilisateurId: utilisateur.id,
+          fournisseur,
+          ip: contexte.ip,
+        });
         return { success: false, message: `Votre compte est ${utilisateur.statut}` };
       }
       // Le fournisseur vient de confirmer l'adresse.
@@ -478,7 +559,19 @@ class AuthService {
       }).catch(echecIgnore('e-mail de bienvenue'));
     }
 
-    const session = await AuthService.ouvrirSession(utilisateur, contexte);
+    if (nouveauCompte) {
+      tracerAction('compte.cree', {
+        utilisateurId: utilisateur.id,
+        role: utilisateur.role,
+        via: `connexion_${fournisseur}`,
+        ip: contexte.ip,
+      });
+    }
+
+    // `fournisseur` descend dans le contexte pour que la ligne
+    // `connexion.reussie` écrite par `ouvrirSession` dise par quelle porte on
+    // est entré — sinon toutes les connexions se ressemblent.
+    const session = await AuthService.ouvrirSession(utilisateur, { ...contexte, fournisseur });
     return { ...session, nouveauCompte };
   }
 
@@ -532,6 +625,19 @@ class AuthService {
     // tel quel. Sans lui, « fermer les autres sessions » ne sait pas laquelle
     // épargner.
     const token = jetonAcces(utilisateur, { sid: ligne?.id });
+
+    // LA LIGNE QUI MANQUAIT LE PLUS. Une connexion réussie et une connexion
+    // refusée répondent toutes deux 200 : le journal HTTP ne les distinguait
+    // pas. Posée ici, elle couvre le mot de passe comme Google et Apple, qui
+    // passent tous par cette méthode.
+    tracerAction('connexion.reussie', {
+      utilisateurId: utilisateur.id,
+      role: utilisateur.role,
+      fournisseur: contexte.fournisseur || 'mot_de_passe',
+      sessionId: ligne?.id,
+      ip: contexte.ip,
+      appareil: contexte.userAgent,
+    });
 
     // Chaque connexion réussie, une ligne (date, application ou navigateur) :
     // l'activité des vendeurs dans l'administration (page « Site vitrine »).
@@ -666,6 +772,12 @@ class AuthService {
     // déjà ouvert continuerait de recevoir messages et notifications.
     const { couperSocketsUtilisateur } = require('./socket.service');
     couperSocketsUtilisateur(utilisateurId);
+
+    // Sert à borner une session dans le temps : sans la déconnexion, une
+    // `connexion.reussie` reste ouverte à l'infini dans le journal, et on ne
+    // sait pas si l'appareil tient encore la session ou l'a rendue.
+    tracerAction('deconnexion', { utilisateurId, sessionId });
+
     return { success: true, message: 'Déconnexion réussie' };
   }
 
@@ -684,7 +796,17 @@ class AuthService {
     if (!utilisateur) throw Object.assign(new Error('Utilisateur introuvable.'), { status: 404 });
 
     const valid = await bcrypt.compare(ancienMotDePasse, utilisateur.mot_de_passe);
-    if (!valid) throw Object.assign(new Error('Ancien mot de passe incorrect.'), { status: 401 });
+    if (!valid) {
+      // Un jeton valide ET un ancien mot de passe faux : la session est
+      // ouverte mais celui qui la tient ne connaît pas le mot de passe du
+      // compte. C'est exactement la signature d'un jeton volé.
+      tracerAlerte('mot_de_passe.echec_verification', {
+        utilisateurId: userId,
+        ip: contexte.ip,
+        sessionId: contexte.sessionId,
+      });
+      throw Object.assign(new Error('Ancien mot de passe incorrect.'), { status: 401 });
+    }
 
     // Validation de la politique de mot de passe
     const { passwordSchema } = require('../validators/auth.validator');
@@ -710,6 +832,16 @@ class AuthService {
     }
     const { couperSocketsUtilisateur } = require('./socket.service');
     couperSocketsUtilisateur(userId);
+
+    tracerAction('mot_de_passe.change', {
+      utilisateurId: userId,
+      role: utilisateur.role,
+      // Dit si l'on a fermé les AUTRES sessions ou TOUTES : sans ce détail, un
+      // vendeur déconnecté partout après un changement de mot de passe
+      // ressemble à un incident alors que c'est le comportement de repli.
+      portee: contexte.sessionId ? 'autres_sessions' : 'toutes_les_sessions',
+      ip: contexte.ip,
+    });
 
     return { message: 'Mot de passe modifié avec succès. Vos autres sessions ont été fermées.' };
   }

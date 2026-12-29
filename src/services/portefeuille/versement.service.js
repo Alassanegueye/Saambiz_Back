@@ -7,7 +7,7 @@ const {
   BadRequestError, NotFoundError, ForbiddenError, ConflictError,
 } = require('../../errors/AppError');
 const echecIgnore = require('../../utils/echecIgnore');
-const logger = require('../../utils/logger');
+const { tracerAction } = require('../../utils/journalActions');
 
 /**
  * Les demandes de versement : du bouton du vendeur au virement de la
@@ -99,7 +99,16 @@ class VersementService {
       return cree;
     });
 
-    logger.info('[versement] demande enregistrée', { versementId: versement.id, montant: somme });
+    // Elle était déjà journalisée, mais sous un message à elle — donc
+    // invisible à qui cherche « toutes les actions sensibles ». Elle rejoint
+    // le marqueur commun, et gagne au passage le vendeur et la méthode, sans
+    // lesquels la ligne ne servait qu'à compter.
+    tracerAction('versement.demande', {
+      versementId: versement.id,
+      vendeurId,
+      montant: somme,
+      methode,
+    });
     return VersementService._presenter(versement);
   }
 
@@ -216,6 +225,29 @@ class VersementService {
       }
 
       return ligne;
+    });
+
+    // LA LIGNE LA PLUS IMPORTANTE DE TOUT LE SERVEUR.
+    //
+    // C'est ici que la plateforme décide d'envoyer de l'argent réel à un
+    // vendeur, ou de le lui refuser. Jusqu'ici l'opération ne laissait AUCUNE
+    // trace dans les journaux : seule la ligne HTTP « PATCH /versements/… →
+    // 200 » existait, sans le montant, sans le vendeur, sans l'administrateur
+    // et sans dire si c'était un paiement ou un refus. En cas de litige —
+    // « ce virement, qui l'a validé ? », « pourquoi ma demande a-t-elle été
+    // refusée ? » — il n'y avait rien à relire.
+    //
+    // `reference` est le numéro du virement chez l'opérateur : c'est la seule
+    // valeur qui relie cette décision à un mouvement d'argent constatable
+    // ailleurs que dans notre base.
+    tracerAction(versement.statut === 'payee' ? 'versement.paye' : 'versement.rejete', {
+      versementId: versement.id,
+      vendeurId: versement.vendeurId,
+      adminId,
+      montant: argent(versement.montant),
+      methode: versement.methode,
+      reference: versement.reference,
+      motifRejet: versement.motifRejet,
     });
 
     VersementService._prevenir(versement).catch(echecIgnore('notification de versement'));

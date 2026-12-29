@@ -5,6 +5,7 @@ const { generatePassword } = require('../utils/generatePassword');
 const { sendNewAdminEmail } = require('./resend.service');
 const { bcryptConfig } = require('../config/security');
 const logger = require('../utils/logger');
+const { tracerAlerte } = require('../utils/journalActions');
 
 /**
  * Adresse d'un compte supprimé, rendue libre : `supprime.<8 car. de l'id>.<adresse>`.
@@ -195,7 +196,10 @@ class AdminManagementService {
       await libererIdentifiants(admin, { transaction });
       await admin.destroy({ transaction });
     });
-    logger.warn('admin_supprime', { cible: userId, parQui: demandeurId, restants });
+    // `restants` est le nombre d'administrateurs encore en place. C'est ce
+    // chiffre qui dit si l'on vient de supprimer un compte parmi dix ou
+    // l'avant-dernier : le second cas se regarde tout de suite.
+    tracerAlerte('admin.supprime', { cible: userId, parQui: demandeurId, restants });
     return { message: 'Administrateur supprimé.' };
   }
 
