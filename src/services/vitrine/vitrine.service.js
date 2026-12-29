@@ -33,6 +33,7 @@ const { BadRequestError, ForbiddenError, NotFoundError } = require('../../errors
 const logger = require('../../utils/logger');
 const { normaliserTelephone, erreurTelephone } = require('../../utils/telephone');
 const { prixDevisesPublics } = require('../../utils/devises');
+const { videoPublique } = require('../../utils/video');
 const { estEmailValide } = require('../../utils/email');
 const choisirDansTable = require('../../utils/choixDansTable');
 
@@ -68,7 +69,7 @@ const PRODUITS_PAR_PAGE_VITRINE = 12;
 // compteurs internes.
 const ATTRIBUTS_PRODUIT = [
   'id', 'nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'image', 'marque',
-  'attributs', 'quantite', 'disponible', 'categorieId', 'createdAt',
+  'attributs', 'quantite', 'disponible', 'categorieId', 'createdAt', 'videoUrl',
 ];
 
 // Ce qu'on publie du vendeur : de quoi afficher « Vendu par … », pas plus.
@@ -139,6 +140,10 @@ class VitrineService {
       prixDevises: prixDevisesPublics(p.prix_devises),
       image: p.image,
       images: (p.images || []).map((i) => i.url),
+      // La vidéo du produit, sous la même forme que dans l'application : le
+      // site d'une boutique et sa fiche dans l'app ne doivent pas montrer des
+      // choses différentes.
+      video: videoPublique(p.videoUrl),
       marque: p.marque,
       attributs: p.attributs || null,
       // On publie « en stock / bientôt épuisé / épuisé », pas le nombre

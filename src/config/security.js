@@ -393,10 +393,10 @@ const cookieConfig = {
   sameSite: 'strict',
 };
 
-const uploadConfig = {
-  maxFileSize: 5 * 1024 * 1024,
-  allowedMimeTypes: ['application/pdf', 'image/png', 'image/jpeg'],
-};
+// Les plafonds d'envoi vivent dans leur propre module, sans effet de bord :
+// le gestionnaire d'erreurs en a besoin pour annoncer le bon chiffre, et il
+// doit pouvoir se charger sans qu'un serveur entier soit configuré.
+const { uploadConfig } = require('./upload');
 
 const cryptoConfig = {
   hashAlgorithm: 'sha256',

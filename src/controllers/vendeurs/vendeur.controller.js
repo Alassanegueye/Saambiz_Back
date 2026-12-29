@@ -48,7 +48,7 @@ class VendeurController {
   // -------------------- AJOUTER PRODUIT --------------------
   static ajouterProduit = asyncHandler(async (req, res) => {
     const vendeurId = req.user.id;
-    const { nom, description, prix, prix_promo, prix_devises, quantite, categorieId, marque, attributs, disponible, variantes } = req.body;
+    const { nom, description, prix, prix_promo, prix_devises, quantite, categorieId, marque, attributs, disponible, variantes, videoUrl } = req.body;
     const image = req.file;
     const nomVendeur = `${req.user.prenom || ''} ${req.user.nom || ''}`.trim();
 
@@ -69,6 +69,10 @@ class VendeurController {
       // Stock par variante. Le formulaire étant en multipart, la liste arrive
       // en JSON, comme `attributs` et `prix_devises`.
       variantes,
+      // Lien d'une vidéo déjà publiée sur un réseau. Une vidéo choisie dans la
+      // galerie passe, elle, par POST /produit/:id/video après la création :
+      // le produit doit exister pour qu'on sache où ranger le fichier.
+      videoUrl,
       nomVendeur
     });
 
@@ -332,6 +336,21 @@ class VendeurController {
     const { id: produitId, imageId } = req.params;
     const result = await VendeurService.supprimerImageProduit(req.user.id, produitId, imageId);
     return res.status(200).json({ success: true, ...result });
+  });
+
+  // -------------------- VIDÉO DU PRODUIT --------------------
+
+  static definirVideoProduit = asyncHandler(async (req, res) => {
+    if (!req.file) throw new BadRequestError('Aucune vidéo fournie (champ « video »)');
+    const resultat = await VendeurService.definirVideoProduit(
+      req.user.id, req.params.id, req.file,
+    );
+    return res.status(201).json({ success: true, ...resultat });
+  });
+
+  static supprimerVideoProduit = asyncHandler(async (req, res) => {
+    const resultat = await VendeurService.supprimerVideoProduit(req.user.id, req.params.id);
+    return res.status(200).json({ success: true, ...resultat });
   });
 
 }

@@ -8,6 +8,7 @@ const choisirDansTable = require('../../utils/choixDansTable');
 const rechercheFloue = require('./rechercheFloue');
 const VarianteService = require('../produits/variante.service');
 const AvisService = require('../avis/avis.service');
+const { videoPublique } = require('../../utils/video');
 
 /**
  * Catalogue public : ce que voit un client, connecté ou non.
@@ -44,6 +45,21 @@ const PRIX_EFFECTIF = `COALESCE(NULLIF(LEAST(
                AND pr."dateDebut" <= NOW() AND pr."dateFin" >= NOW()), "Produit"."prix")
 ), 0), "Produit"."prix")`;
 
+// Ce qui est VRAIMENT achetable maintenant : en ligne, et il en reste.
+//
+// Sert à ranger les promotions : un article épuisé garde sa place dans le
+// catalogue — le client voit qu'il existe, peut l'aimer et suivre la
+// boutique pour son retour — mais il n'a rien à faire en tête du carrousel
+// « Promotions du moment », où il occupait les deux premières cartes
+// pendant que des promos disponibles attendaient derrière.
+//
+// `COALESCE` des deux côtés : `disponible` et `quantite` acceptent NULL, et
+// un NULL dans un `ORDER BY ... DESC` remonterait en PREMIER sous Postgres
+// — exactement l'inverse de ce qu'on veut.
+const ACHETABLE = literal(
+  '(COALESCE("Produit"."disponible", TRUE) AND COALESCE("Produit"."quantite", 0) > 0)'
+);
+
 const TRIS = {
   recents: [['createdAt', 'DESC']],
   populaires: [['nombre_ventes', 'DESC'], ['vues', 'DESC'], ['createdAt', 'DESC']],
@@ -51,6 +67,19 @@ const TRIS = {
   prix_desc: [[literal(PRIX_EFFECTIF), 'DESC']],
   promos: [[literal(PRIX_EFFECTIF + ' / NULLIF("Produit"."prix", 0)'), 'ASC']],
 };
+
+/**
+ * L'ordre demandé par l'appelant : la ressemblance d'abord pour une
+ * recherche floue sans tri explicite, sinon le tri choisi.
+ *
+ * `choisirDansTable` et non `TRIS[f.tri] ||` : la recherche directe traverse
+ * la chaîne des prototypes, et `tri=constructor` renvoyait la fonction
+ * `Object` — vraie, donc le repli ne jouait pas.
+ */
+const ordreDemande = (f, pertinence, enPromo) =>
+  pertinence && !f.tri
+    ? [[pertinence, 'DESC'], ...choisirDansTable(TRIS, null, TRIS.recents)]
+    : choisirDansTable(TRIS, f.tri, enPromo ? TRIS.promos : TRIS.recents);
 
 const ATTRIBUTS = [
   'id', 'nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'quantite', 'image', 'marque',
@@ -161,6 +190,11 @@ class CatalogueService {
       prixDevises: prixDevisesPublics(p.prix_devises),
       image: p.image || '',
       images: (p.images || []).sort((x, y) => (x.ordre || 0) - (y.ordre || 0)).map((i) => i.url).filter(Boolean),
+      // La vidéo du produit, `null` quand il n'y en a pas. `source` dit s'il
+      // faut la jouer sur place (`fichier`) ou ouvrir le réseau social.
+      // Jointe aussi aux listes, et pas seulement à la fiche : c'est ce qui
+      // permet d'afficher une pastille « Vidéo » sur une carte produit.
+      video: videoPublique(p.videoUrl),
       marque: p.marque || null,
       disponible: p.disponible !== false,
       stock: p.quantite ?? 0,
@@ -250,7 +284,8 @@ class CatalogueService {
       if (!b) throw new NotFoundError('Boutique introuvable');
       where.vendeurId = b.vendeurId;
     }
-    if (f.promo === true || f.promo === 'true' || f.promo === '1') et.push(EN_PROMO);
+    const enPromo = f.promo === true || f.promo === 'true' || f.promo === '1';
+    if (enPromo) et.push(EN_PROMO);
     if (f.exclure) where.id = { [Op.ne]: f.exclure };
 
     // ── La recherche, et sa tolérance aux fautes ──
@@ -288,15 +323,13 @@ class CatalogueService {
       where,
       attributes: ATTRIBUTS,
       include: [{ model: Categorie, as: 'categorie', attributes: ['id', 'nom', 'slug', 'icone', 'specifications'] }],
-      // `choisirDansTable` et non `TRIS[f.tri] ||` : la recherche directe
-      // traverse la chaîne des prototypes, et `tri=constructor` renvoyait
-      // la fonction `Object` — vraie, donc le repli ne jouait pas.
-      // Une recherche floue se classe par ressemblance : le produit le plus
-      // proche de ce que le client a tapé d'abord. Sauf s'il a choisi son
-      // propre tri (prix croissant…), qui reste le sien.
-      order: pertinence && !f.tri
-        ? [[pertinence, 'DESC'], ...choisirDansTable(TRIS, null, TRIS.recents)]
-        : choisirDansTable(TRIS, f.tri, f.promo ? TRIS.promos : TRIS.recents),
+      // Les promotions passent d'abord par « est-ce encore achetable ? », et
+      // seulement ensuite par la remise ou le tri demandé. Ailleurs, l'ordre
+      // ne bouge pas : une catégorie ou une boutique montre son catalogue
+      // tel qu'il est, épuisés compris, là où ils se trouvent.
+      order: enPromo
+        ? [[ACHETABLE, 'DESC'], ...ordreDemande(f, pertinence, enPromo)]
+        : ordreDemande(f, pertinence, enPromo),
       limit,
       offset: (page - 1) * limit,
       distinct: true,
@@ -340,7 +373,13 @@ class CatalogueService {
   /** Promotions en cours, celles qui finissent le plus tôt d'abord. */
   static async promotions({ limit = 20, page = 1 } = {}) {
     const res = await this.lister({ promo: true, limit, page, tri: 'promos' });
+    // Ce tri-ci reclasse la page reçue par urgence (la promo qui finit le
+    // plus tôt d'abord). Sans sa première ligne, il défaisait l'ordre que
+    // la requête venait d'établir et les articles épuisés remontaient en
+    // tête du carrousel dès qu'ils avaient une date de fin.
+    const achetable = (p) => p.disponible !== false && !p.enRupture;
     res.produits.sort((a, b) => {
+      if (achetable(a) !== achetable(b)) return achetable(a) ? -1 : 1;
       if (a.finPromotion && b.finPromotion) return new Date(a.finPromotion) - new Date(b.finPromotion);
       if (a.finPromotion) return -1;
       if (b.finPromotion) return 1;

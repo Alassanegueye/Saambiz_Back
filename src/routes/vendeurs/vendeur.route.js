@@ -293,4 +293,26 @@ router.delete(
   VendeurController.supprimerImageProduit
 );
 
+// -------------------- VIDÉO DU PRODUIT --------------------
+//
+// Une vidéo choisie dans la galerie du vendeur. Son propre transport
+// (`upload.video`), avec son plafond de taille et ses signatures de fichier :
+// les routes photo gardent leurs 5 Mo et leurs trois formats.
+//
+// Un lien YouTube/TikTok/Instagram/Facebook, lui, ne passe pas par ici — il
+// voyage dans le champ `videoUrl` de la création et de la modification du
+// produit, sans fichier à transporter.
+router.post(
+  '/produit/:id/video',
+  finAbonnement,
+  upload.video.single('video'),
+  upload.verifierOctetsVideo,
+  VendeurController.definirVideoProduit
+);
+router.delete(
+  '/produit/:id/video',
+  finAbonnement,
+  VendeurController.supprimerVideoProduit
+);
+
 module.exports = router;

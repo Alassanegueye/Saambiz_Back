@@ -1,6 +1,7 @@
 const { Produit, Categorie, Boutique, Abonnement, Message, Paiement, Favori, Utilisateur, ProduitImage, VarianteProduit, Commande, LigneCommande } = require('../../models');
 const { niveauFidelite } = require('../../utils/fideliteClient');
-const { uploadImage, uploadDocumentPrive, deleteImage } = require('../stockage/upload.service');
+const { uploadImage, uploadVideo, uploadDocumentPrive, deleteImage } = require('../stockage/upload.service');
+const { validerLienVideo, provenanceVideo, videoPublique } = require('../../utils/video');
 const sequelize = require('../../config/db');
 const NotificationService = require('../notifications/notification.service');
 const { appliquerDefautsBoutique, genererSlugUnique } = require('../../utils/boutiqueDefaults');
@@ -41,7 +42,7 @@ const SLUGS_RESERVES = [
 ];
 
 // Champs modifiables sur un Produit (liste blanche)
-const PRODUIT_FIELDS = ['nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'quantite', 'categorieId', 'marque', 'attributs', 'disponible'];
+const PRODUIT_FIELDS = ['nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'quantite', 'categorieId', 'marque', 'attributs', 'disponible', 'videoUrl'];
 
 // Champs modifiables sur une Boutique (liste blanche)
 const BOUTIQUE_FIELDS = ['nom', 'slug', 'description', 'slogan', 'localisation', 'telephone', 'whatsapp', 'ville', 'latitude', 'longitude', 'banniere', 'couleur_theme', 'categorie'];
@@ -88,13 +89,16 @@ class VendeurService {
   // -------------------- AJOUTER PRODUIT --------------------
   static async ajouterProduit(vendeurId, {
     nom, description, prix, prix_promo, prix_devises, quantite, categorieId,
-    image, marque, attributs, disponible, variantes, nomVendeur
+    image, marque, attributs, disponible, variantes, nomVendeur, videoUrl
   }) {
     const t = await sequelize.transaction();
     try {
       // Avant l'upload : un prix en devise mal formé doit faire échouer la
       // création sans avoir déjà déposé une image chez l'hébergeur.
       const devises = VendeurService._verifierPrixDevises(prix_devises);
+      // Même raison pour le lien vidéo : un lien refusé doit l'être AVANT que
+      // la photo ne parte chez l'hébergeur, sinon elle y reste orpheline.
+      const video = validerLienVideo(videoUrl);
 
       let imageUrl = null;
       if (image?.buffer) imageUrl = await uploadImage(image.buffer, 'produits');
@@ -108,7 +112,7 @@ class VendeurService {
       const produit = await Produit.create({
         nom, description, prix, prix_promo: prix_promo || null,
         prix_devises: devises ?? null,
-        quantite, image: imageUrl,
+        quantite, image: imageUrl, videoUrl: video,
         vendeurId, categorieId, marque, attributs: attributsParsed, disponible
       }, { transaction: t });
 
@@ -214,6 +218,19 @@ class VendeurService {
         safeUpdates.image = await uploadImage(updates.image.buffer, 'produits');
       }
 
+      // Le lien vidéo. `null` et la chaîne vide disent tous deux « retire la
+      // vidéo » : c'est ainsi que le formulaire efface le champ.
+      //
+      // Ce chemin ne reçoit QUE des liens de réseaux sociaux. Une vidéo
+      // déposée depuis la galerie passe par sa propre route, qui seule a le
+      // droit d'écrire une adresse de notre hébergeur dans cette colonne —
+      // sans quoi n'importe quel client pourrait y poser l'URL d'un fichier
+      // quelconque sous couvert de « c'est un fichier à nous ».
+      const ancienneVideo = produit.videoUrl;
+      if (safeUpdates.videoUrl !== undefined) {
+        safeUpdates.videoUrl = validerLienVideo(safeUpdates.videoUrl);
+      }
+
       await produit.update(safeUpdates, { transaction: t });
 
       // Les variantes sont rapprochées par signature, pas effacées puis
@@ -228,11 +245,67 @@ class VendeurService {
 
       await t.commit();
 
+      // APRÈS le commit, jamais avant : une transaction annulée laisserait
+      // sinon un produit qui pointe vers un fichier qu'on vient d'effacer.
+      VendeurService._oublierAncienneVideo(ancienneVideo, produit.videoUrl);
+
       return produit;
     } catch (err) {
       await t.rollback();
       throw err;
     }
+  }
+
+  /**
+   * Efface de l'hébergeur une vidéo remplacée — et seulement si elle venait
+   * de nous.
+   *
+   * Un lien YouTube n'appartient pas à SaamBiz ; il n'y a rien à supprimer, et
+   * `deleteImage` le refuserait de toute façon. Mais un fichier déposé puis
+   * remplacé resterait là à occuper de l'espace pour toujours, invisible et
+   * payant, sans personne pour s'en apercevoir.
+   */
+  static _oublierAncienneVideo(ancienne, nouvelle) {
+    if (!ancienne || ancienne === nouvelle) return;
+    if (provenanceVideo(ancienne)?.nom !== 'fichier') return;
+    deleteImage(ancienne).catch(echecIgnore('suppression de l’ancienne vidéo'));
+  }
+
+  // -------------------- VIDÉO DU PRODUIT --------------------
+
+  /**
+   * Range la vidéo choisie dans la galerie du vendeur et l'attache au produit.
+   *
+   * Le contenu a déjà été contrôlé sur ses premiers octets
+   * (`upload.verifierOctetsVideo`) : ce qui arrive ici est une vidéo, pas un
+   * fichier qui en porte le nom.
+   */
+  static async definirVideoProduit(vendeurId, produitId, fichier) {
+    const produit = await Produit.findOne({ where: { id: produitId, vendeurId } });
+    if (!produit) throw new NotFoundError('Produit introuvable ou accès interdit');
+    if (!fichier?.buffer) throw new BadRequestError('Aucune vidéo reçue.');
+
+    const ancienne = produit.videoUrl;
+    const url = await uploadVideo(fichier.buffer, 'produits/videos', fichier.mimetype);
+    await produit.update({ videoUrl: url });
+    VendeurService._oublierAncienneVideo(ancienne, url);
+
+    // Même forme que partout ailleurs (`{ url, source, libelle }`) : le
+    // client n'a pas à lire une structure de plus pour la seule route qui
+    // dépose un fichier.
+    return { video: videoPublique(url) };
+  }
+
+  /** Retire la vidéo du produit, qu'elle soit un lien ou un fichier. */
+  static async supprimerVideoProduit(vendeurId, produitId) {
+    const produit = await Produit.findOne({ where: { id: produitId, vendeurId } });
+    if (!produit) throw new NotFoundError('Produit introuvable ou accès interdit');
+
+    const ancienne = produit.videoUrl;
+    await produit.update({ videoUrl: null });
+    VendeurService._oublierAncienneVideo(ancienne, null);
+
+    return { message: 'Vidéo retirée du produit' };
   }
 
   // -------------------- SUPPRIMER PRODUIT --------------------
@@ -1237,6 +1310,10 @@ class VendeurService {
     const boutique = await Boutique.findOne({ where: { vendeurId } });
     if (!boutique) throw new NotFoundError('Boutique introuvable');
     await Produit.update({ disponible: false }, { where: { vendeurId } });
+    // La pause est NOTÉE, pas seulement subie par les produits : c'est elle
+    // qui empêche le rappel « vos produits sont hors ligne » de harceler un
+    // vendeur qui a fermé exprès. Voir `jobs/produitsHorsLigne.job.js`.
+    await boutique.update({ enPause: true });
     return { message: 'Boutique mise en pause — tous les produits sont maintenant indisponibles' };
   }
 
@@ -1244,6 +1321,7 @@ class VendeurService {
     const boutique = await Boutique.findOne({ where: { vendeurId } });
     if (!boutique) throw new NotFoundError('Boutique introuvable');
     await Produit.update({ disponible: true }, { where: { vendeurId } });
+    await boutique.update({ enPause: false });
     return { message: 'Boutique réactivée — tous les produits sont maintenant disponibles' };
   }
 

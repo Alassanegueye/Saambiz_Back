@@ -4,6 +4,7 @@ const cleanExpiredTokens = require('./cleanBlacklist.job');
 const expirerPromotions = require('./promotion.job');
 const purgerRefreshTokens = require('./purgeRefreshTokens.job');
 const relancerPaniersAbandonnes = require('./panierAbandonne.job');
+const rappelerProduitsHorsLigne = require('./produitsHorsLigne.job');
 const logger = require('../utils/logger');
 
 function startJobs() {
@@ -59,7 +60,21 @@ function startJobs() {
     }
   });
 
-  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire | paniers: horaire)');
+  // Rappel des produits laissés hors ligne — tous les jours à 08h00.
+  //
+  // Le Sénégal est à UTC+0 : l'heure du serveur est l'heure du vendeur, sans
+  // conversion (même remarque que pour les paniers). Huit heures, c'est le
+  // début de la journée de vente — le moment où remettre un produit en ligne
+  // sert encore à quelque chose, et pas le soir où on referme la boutique.
+  cron.schedule('0 8 * * *', async () => {
+    try {
+      await rappelerProduitsHorsLigne();
+    } catch (err) {
+      logger.error('job.produitsHorsLigne erreur', { message: err.message });
+    }
+  });
+
+  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire | paniers: horaire | produits hors ligne: 08h00)');
 }
 
 module.exports = startJobs;

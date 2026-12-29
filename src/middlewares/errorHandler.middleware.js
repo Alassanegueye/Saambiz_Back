@@ -1,4 +1,5 @@
 const { AppError } = require('../errors/AppError');
+const { uploadConfig } = require('../config/upload');
 const logger = require('../utils/logger');
 
 /**
@@ -78,8 +79,18 @@ function traduireJwt(err) {
 function traduireMulter(err) {
   if (err.name !== 'MulterError') return null;
 
+  // Le plafond dépend du champ : une vidéo a le sien, bien plus haut que
+  // celui des photos. Annoncer « 5 Mo maximum » au vendeur dont la vidéo de
+  // 30 Mo vient d'être refusée l'enverrait réduire ses photos, qui n'y sont
+  // pour rien. Les deux nombres sont lus dans la configuration : aucun
+  // chiffre n'est écrit deux fois.
+  const enMo = (octets) => Math.round(octets / (1024 * 1024));
+  const plafond = err.field === 'video'
+    ? `${enMo(uploadConfig.maxVideoSize)} Mo maximum pour une vidéo`
+    : `${enMo(uploadConfig.maxFileSize)} Mo maximum`;
+
   const messages = {
-    LIMIT_FILE_SIZE: 'Fichier trop volumineux (5 Mo maximum).',
+    LIMIT_FILE_SIZE: `Fichier trop volumineux (${plafond}).`,
     LIMIT_FILE_COUNT: 'Trop de fichiers envoyés.',
     LIMIT_UNEXPECTED_FILE: `Champ de fichier inattendu : « ${err.field} ».`,
     LIMIT_PART_COUNT: 'Requête trop fragmentée.',

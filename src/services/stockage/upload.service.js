@@ -271,8 +271,55 @@ function etatStockage() {
   return { fournisseur, documentsPrives: r2.priveConfigure() };
 }
 
+/**
+ * Dépose la vidéo d'un produit dans le bucket public et rend son adresse.
+ *
+ * Deux différences avec [uploadImage], et une seule raison derrière :
+ *
+ *  1. **Pas de passage par `preparer`.** Il lance `sharp`, qui ne connaît que
+ *     les images ; une vidéo en ressortirait intacte mais étiquetée en
+ *     `application/octet-stream`, et le navigateur la téléchargerait au lieu
+ *     de la jouer.
+ *  2. **Pas de repli Cloudinary.** Le repli envoie tout en `resource_type:
+ *     image` : la vidéo y serait acceptée puis illisible. Mieux vaut un refus
+ *     franc, qui nomme la configuration manquante, qu'un fichier déposé
+ *     quelque part et jamais lisible.
+ *
+ * @param {Buffer} buffer contenu déjà contrôlé par `upload.verifierOctetsVideo`
+ * @param {string} type type MIME réel, rendu par ce même contrôle
+ */
+const uploadVideo = async (buffer, dossier = 'videos', type = 'video/mp4') => {
+  if (!r2.publicConfigure()) {
+    throw new ServiceUnavailableError(
+      'L’envoi de vidéo n’est pas disponible sur ce serveur.',
+    );
+  }
+
+  const extension = type === 'video/quicktime' ? 'mov'
+    : type === 'video/webm' ? 'webm'
+      : 'mp4';
+  const cle = nouvelleCle(dossier, extension);
+  try {
+    await r2.envoyer(buffer, cle, { type });
+  } catch (err) {
+    logger.error('[R2] envoi de vidéo impossible', {
+      message: err.message,
+      code: err.code,
+      cle,
+      hote: err.hoteR2,
+      bucket: err.bucketR2,
+      ...(err.indice ? { indice: err.indice } : {}),
+    });
+    throw new ServiceUnavailableError(
+      'Envoi de la vidéo impossible pour le moment. Réessayez dans un instant.',
+    );
+  }
+  return r2.adressePublique(cle);
+};
+
 module.exports = {
   uploadImage,
+  uploadVideo,
   uploadDocumentPrive,
   urlLecture,
   deleteImage,

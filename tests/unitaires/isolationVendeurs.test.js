@@ -363,7 +363,8 @@ describe('T-01 — recherche et abonnés bornés au vendeur', () => {
 
 describe('T-01 — pause et réactivation de boutique bornées', () => {
   it('la mise en pause ne touche que les produits du vendeur connecté', async () => {
-    mockBoutiqueFindOne.mockResolvedValue({ id: 'boutique-de-a' });
+    const majBoutique = jest.fn(async () => undefined);
+    mockBoutiqueFindOne.mockResolvedValue({ id: 'boutique-de-a', update: majBoutique });
     mockProduitUpdate.mockResolvedValue([3]);
 
     await VendeurService.pauseBoutique(VENDEUR_A);
@@ -372,10 +373,16 @@ describe('T-01 — pause et réactivation de boutique bornées', () => {
       { disponible: false },
       expect.objectContaining({ where: { vendeurId: VENDEUR_A } }),
     );
+    // La pause est NOTÉE sur la boutique, et pas seulement subie par les
+    // produits : sans ce drapeau, le rappel « vos produits sont hors ligne »
+    // (jobs/produitsHorsLigne.job.js) écrirait chaque semaine au vendeur qui
+    // vient de fermer exprès.
+    expect(majBoutique).toHaveBeenCalledWith({ enPause: true });
   });
 
   it('la réactivation ne touche que les produits du vendeur connecté', async () => {
-    mockBoutiqueFindOne.mockResolvedValue({ id: 'boutique-de-a' });
+    const majBoutique = jest.fn(async () => undefined);
+    mockBoutiqueFindOne.mockResolvedValue({ id: 'boutique-de-a', update: majBoutique });
     mockProduitUpdate.mockResolvedValue([3]);
 
     await VendeurService.reactiverBoutique(VENDEUR_A);
@@ -384,5 +391,6 @@ describe('T-01 — pause et réactivation de boutique bornées', () => {
       { disponible: true },
       expect.objectContaining({ where: { vendeurId: VENDEUR_A } }),
     );
+    expect(majBoutique).toHaveBeenCalledWith({ enPause: false });
   });
 });

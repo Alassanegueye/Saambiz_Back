@@ -174,6 +174,12 @@ const TYPES = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.pdf': 'application/pdf',
+  // Vidéos de produits. Sans ces lignes, une vidéo ressortirait en
+  // application/octet-stream et le navigateur la TÉLÉCHARGERAIT au lieu de la
+  // jouer — le lecteur du site vitrine resterait noir.
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
 };
 
 function contentType(nomFichier) {

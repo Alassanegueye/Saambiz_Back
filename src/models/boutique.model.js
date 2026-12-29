@@ -116,6 +116,20 @@ const Boutique = sequelize.define('Boutique', {
   // un moteur unique. Une seule base de code à tenir, et un vendeur qui gère
   // sa boutique depuis son téléphone n'a pas à comparer des templates.
 
+  /**
+   * La boutique est fermée pour un temps, à la demande du vendeur.
+   *
+   * `pauseBoutique` coupait tous les produits sans rien noter : « en pause »
+   * ne se distinguait plus de « tout est hors ligne ». Le rappel quotidien
+   * (`jobs/produitsHorsLigne.job.js`) aurait donc écrit chaque semaine au
+   * vendeur parti en voyage pour lui demander de remettre en vente ce qu'il
+   * venait de retirer exprès. C'est ce drapeau qui lui épargne ça.
+   */
+  enPause: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+  },
   // Le site est-il publié ? Un vendeur peut préparer sa vitrine avant de
   // l'ouvrir, ou la fermer sans fermer sa boutique dans l'application.
   // Faux par défaut : personne ne doit se retrouver avec un site public
