@@ -5,6 +5,7 @@ const expirerPromotions = require('./promotion.job');
 const purgerRefreshTokens = require('./purgeRefreshTokens.job');
 const relancerPaniersAbandonnes = require('./panierAbandonne.job');
 const rappelerProduitsHorsLigne = require('./produitsHorsLigne.job');
+const rappelerFinPromotions = require('./finPromotion.job');
 const logger = require('../utils/logger');
 
 function startJobs() {
@@ -74,7 +75,24 @@ function startJobs() {
     }
   });
 
-  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire | paniers: horaire | produits hors ligne: 08h00)');
+  // Rappel des promotions qui se terminent — tous les jours à 09h00.
+  //
+  // NEUF HEURES, PAS HUIT. Le créneau de 8h appartient déjà aux produits hors
+  // ligne : deux notifications dans la même minute, et le vendeur coupe les
+  // notifications de l'application — celles des nouvelles commandes avec.
+  //
+  // Après minuit cinq, donc après `expirerPromotions` : une promotion qui
+  // vient d'expirer cette nuit est déjà désactivée quand ce travail passe, et
+  // ne sera donc pas annoncée comme « se termine bientôt ».
+  cron.schedule('0 9 * * *', async () => {
+    try {
+      await rappelerFinPromotions();
+    } catch (err) {
+      logger.error('job.finPromotion erreur', { message: err.message });
+    }
+  });
+
+  logger.info('Cron jobs démarrés (abonnements: 00h00 | promotions: 00h05 | blacklist: 15 min | sessions: horaire | paniers: horaire | produits hors ligne: 08h00 | fin de promos: 09h00)');
 }
 
 module.exports = startJobs;

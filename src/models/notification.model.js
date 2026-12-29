@@ -24,7 +24,12 @@ const Notification = sequelize.define('Notification', {
     // sait pas étendre un ENUM déjà créé. Le déclarer ici ET là est la seule
     // duplication voulue du projet — sans la ligne du modèle, Sequelize
     // refuserait la valeur avant même d'interroger PostgreSQL.
-    type: DataTypes.ENUM('nouveau_produit', 'promotion', 'abonnement', 'systeme', 'commande', 'panier'),
+    // 'produit' arrive de la même façon (20261228_produits_hors_ligne.sql) et
+    // manquait ici : la duplication annoncée au-dessus n'avait pas été faite.
+    // Rien n'était cassé — Sequelize ne refuse pas cette valeur et
+    // `sync({ force: false })` ne réécrit pas un type existant — mais la
+    // liste doit rester le reflet exact de l'ENUM PostgreSQL.
+    type: DataTypes.ENUM('nouveau_produit', 'promotion', 'abonnement', 'systeme', 'commande', 'panier', 'produit'),
     allowNull: false,
   },
   // Ce que la notification concerne, pour l'ouvrir d'un geste dans

@@ -31,6 +31,24 @@ const Promotion = sequelize.define('Promotion', {
     type: DataTypes.BOOLEAN,
     defaultValue: true,
   },
+  /**
+   * Quand le vendeur a été prévenu que cette promotion allait se terminer.
+   *
+   * `null` = jamais signalée. Le travail quotidien
+   * (`jobs/finPromotion.job.js`) ne retient que les promotions à `null` :
+   * sans cette trace, il renverrait le même message chaque matin, puisqu'une
+   * promotion qui expire demain expire toujours demain au passage suivant.
+   *
+   * Remise à `null` dès que `dateFin` bouge, dans `modifierPromotion` : la
+   * promotion redevient signalable pour sa nouvelle échéance.
+   *
+   * La colonne s'appelle bien `"rappelFinLe"` en base : cette table n'est pas
+   * `underscored`, contrairement au reste du projet.
+   */
+  rappelFinLe: {
+    type: DataTypes.DATE,
+    allowNull: true,
+  },
   produitId: {
     type: DataTypes.UUID,
     allowNull: false,

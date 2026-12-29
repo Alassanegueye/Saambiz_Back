@@ -39,6 +39,11 @@ exports.mesPromotions = asyncHandler(async (req, res) => {
   const resultat = await PromotionService.mesPromotions(req.user.id, {
     page: req.query.page,
     limit: req.query.limit,
+    // `?fin=bientot` : la destination du rappel quotidien. Toute autre valeur
+    // est ignorée par le service et rend la liste entière — une version plus
+    // ancienne de l'application, qui n'envoie rien, voit donc tout, comme
+    // avant.
+    fin: req.query.fin,
   });
   return res.status(200).json(resultat);
 });

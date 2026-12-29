@@ -160,8 +160,20 @@ class PromotionService {
     const promotion = await Promotion.findOne({ where: { id: promotionId, vendeurId } });
     if (!promotion) return { success: false, message: 'Promotion introuvable ou accès interdit' };
 
-    if (data.dateDebut && data.dateFin && new Date(data.dateDebut) >= new Date(data.dateFin)) {
+    // LES DATES SE COMPARENT CONTRE CE QUI EST ENREGISTRÉ, pas seulement
+    // entre elles. La condition d'avant exigeait que les DEUX dates soient
+    // envoyées : une modification qui ne portait que `dateFin` — exactement
+    // ce que fait « Prolonger la promo » depuis l'application — passait sans
+    // aucun contrôle, et pouvait poser une fin antérieure au début.
+    const debutVise = data.dateDebut ? new Date(data.dateDebut) : new Date(promotion.dateDebut);
+    const finVisee = data.dateFin ? new Date(data.dateFin) : new Date(promotion.dateFin);
+    if (debutVise >= finVisee) {
       return { success: false, message: 'La date de début doit être antérieure à la date de fin' };
+    }
+    // Une promotion qui se termine dans le passé ne se « prolonge » pas : elle
+    // ne serait montrée à personne, et le vendeur croirait l'avoir sauvée.
+    if (data.dateFin && finVisee <= new Date()) {
+      return { success: false, message: 'La date de fin doit être dans le futur' };
     }
 
     // La propriété du produit n'était vérifiée qu'à la CRÉATION, alors que
@@ -184,7 +196,44 @@ class PromotionService {
       }
     }
 
-    await promotion.update(data);
+    const aChangeDeFin = Boolean(data.dateFin)
+      && new Date(data.dateFin).getTime() !== new Date(promotion.dateFin).getTime();
+
+    const champs = { ...data };
+
+    if (aChangeDeFin) {
+      // La trace du rappel repart à zéro : la promotion vient de recevoir une
+      // nouvelle échéance, et doit pouvoir être signalée la veille de
+      // celle-ci. Sans cette ligne, un vendeur prévenu une fois ne le serait
+      // plus jamais pour cette promotion, quelle que soit sa nouvelle durée.
+      champs.rappelFinLe = null;
+
+      // RÉARMER UNE PROMOTION DÉJÀ ÉTEINTE. Le travail de minuit cinq
+      // (`promotion.job.js`) désactive les promotions expirées et efface le
+      // prix barré du produit. Un vendeur qui réagit un jour trop tard
+      // repousse alors la date d'une promotion morte : sans ce qui suit,
+      // `active` resterait à `false`, le prix barré ne reviendrait pas, et le
+      // bouton « Prolonger » n'aurait visiblement rien fait.
+      if (!promotion.active) champs.active = true;
+    }
+
+    await promotion.update(champs);
+
+    if (aChangeDeFin) {
+      // Le prix barré se recalcule depuis la promotion, et seulement si elle
+      // est en cours : prolonger une promotion qui commence la semaine
+      // prochaine ne doit pas barrer le prix aujourd'hui.
+      const maintenant = new Date();
+      if (promotion.active
+        && new Date(promotion.dateDebut) <= maintenant
+        && new Date(promotion.dateFin) >= maintenant) {
+        await Produit.update(
+          { prix_promo: promotion.prixPromo },
+          { where: { id: promotion.produitId } },
+        );
+      }
+    }
+
     return { success: true, message: 'Promotion modifiée', promotion };
   }
 
@@ -206,12 +255,42 @@ class PromotionService {
     return { success: true, message: 'Promotion supprimée' };
   }
 
-  static async mesPromotions(vendeurId, { page, limit } = {}) {
+  /**
+   * Les promotions du vendeur, éventuellement réduites à celles qui se
+   * terminent bientôt (`fin = 'bientot'`).
+   *
+   * POURQUOI CE FILTRE EST CÔTÉ SERVEUR. C'est la destination du rappel
+   * quotidien : le vendeur touche « 3 promotions se terminent bientôt » et
+   * doit voir ces trois-là. La liste étant paginée, un filtre appliqué après
+   * coup sur la page reçue n'aurait montré que les promotions pressées
+   * présentes sur la première page — un vendeur qui en a cinquante serait
+   * tombé sur un écran vide, juste après avoir lu qu'il y en avait trois.
+   *
+   * Le préavis est le même que celui du travail quotidien, lu au même
+   * endroit : deux valeurs séparées finiraient par diverger, et l'écran
+   * montrerait autre chose que ce que la notification a annoncé.
+   */
+  static async mesPromotions(vendeurId, { page, limit, fin } = {}) {
     const { page: p, limit: l, offset } = paginate(page, limit);
+
+    const where = { vendeurId };
+    if (fin === 'bientot') {
+      const { PREAVIS_HEURES } = require('../../jobs/finPromotion.job').reglages;
+      const maintenant = new Date();
+      where.active = true;
+      where.dateFin = {
+        [Op.gt]: maintenant,
+        [Op.lte]: new Date(maintenant.getTime() + PREAVIS_HEURES * 60 * 60 * 1000),
+      };
+    }
+
     const { rows, count } = await Promotion.findAndCountAll({
-      where: { vendeurId },
+      where,
       include: [{ model: Produit, as: undefined }],
-      order: [['createdAt', 'DESC']],
+      // Dans la sélection « bientôt finies », la plus pressée d'abord : c'est
+      // l'ordre dans lequel le vendeur doit décider. Ailleurs, la liste garde
+      // son ordre d'origine, la plus récemment créée en tête.
+      order: fin === 'bientot' ? [['dateFin', 'ASC']] : [['createdAt', 'DESC']],
       limit: l,
       offset,
       distinct: true,
