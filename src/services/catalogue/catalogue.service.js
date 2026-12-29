@@ -84,6 +84,12 @@ const ordreDemande = (f, pertinence, enPromo) =>
 const ATTRIBUTS = [
   'id', 'nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'quantite', 'image', 'marque',
   'attributs', 'disponible', 'vues', 'nombre_ventes', 'vendeurId', 'categorieId', 'createdAt',
+  // Sans cette ligne, `_formater` lit `p.videoUrl` sur une instance où la
+  // colonne n'a jamais été sélectionnée : pas d'erreur, juste `undefined`,
+  // donc `video: null` pour TOUS les produits. La vidéo n'apparaissait
+  // nulle part côté acheteur — ni en liste, ni sur la fiche, ni dans les
+  // sections d'une boutique — alors que la vitrine, elle, l'affichait.
+  'videoUrl',
 ];
 
 const { prixDevisesPublics } = require('../../utils/devises');
