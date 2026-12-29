@@ -145,4 +145,62 @@ upload.verifierOctetsVideo = (req, res, next) => {
 // .mp4 » et « une vidéo », et elle mérite d'être figée.
 upload.detectVideoMimeFromBuffer = detectVideoMimeFromBuffer;
 
+// ════════════════════════════════════════════════════════════════════════
+//  LE TUYAU DES FICHIERS TABLEURS (import du catalogue)
+// ════════════════════════════════════════════════════════════════════════
+//
+// ── POURQUOI UN TROISIÈME TUYAU, ET NON LE PREMIER ──
+//
+// `upload.single` plafonne à 5 Mo et contrôle les signatures JPEG/PNG/PDF.
+// Un CSV n'a PAS de signature : c'est du texte, n'importe quel texte. Le
+// faire passer par `verifyMagicBytes` le refuserait toujours ; retirer ce
+// contrôle pour l'accepter ouvrirait la porte des photos à n'importe quoi.
+//
+// ── CE QUI REMPLACE LA SIGNATURE ──
+//
+// Rien, côté middleware — et c'est volontaire. Un CSV ne se reconnaît qu'en
+// le lisant, donc c'est l'analyseur (`importCatalogue.service`) qui refuse ce
+// qui n'a pas les colonnes attendues. Le middleware ne garde que ce qu'il
+// peut garder honnêtement : la TAILLE, seule défense qui compte ici, puisque
+// le contenu finit de toute façon en mémoire.
+//
+// Un mégaoctet : à peu près dix mille lignes de catalogue. Au-delà, ce n'est
+// plus un import de boutique, et le nombre de lignes est de toute façon
+// plafonné plus loin.
+const MAX_TABLEUR = 1024 * 1024;
+
+const TYPES_TABLEUR = [
+  'text/csv',
+  'text/plain',
+  'application/csv',
+  'application/vnd.ms-excel', // ce que Windows attache à un .csv
+  // Le téléphone envoie souvent ceci faute de mieux ; le contenu décide.
+  'application/octet-stream',
+];
+
+upload.tableur = multer({
+  storage,
+  limits: { fileSize: MAX_TABLEUR },
+  fileFilter: (req, file, cb) => {
+    const nom = String(file.originalname || '').toLowerCase();
+    // Le nom ET le type : un `.xlsx` annoncé « text/csv » n'est pas lisible
+    // par un analyseur de CSV, et le vendeur doit l'apprendre tout de suite
+    // plutôt qu'au milieu d'un rapport d'erreurs incompréhensible.
+    if (nom.endsWith('.xlsx') || nom.endsWith('.xls')) {
+      return cb(new BadRequestError(
+        'Les fichiers Excel ne sont pas acceptés. Depuis Excel, choisissez '
+        + '« Enregistrer sous » puis le format CSV.',
+      ), false);
+    }
+    if (TYPES_TABLEUR.includes(file.mimetype) || nom.endsWith('.csv')) {
+      return cb(null, true);
+    }
+    return cb(new BadRequestError(
+      'Envoyez un fichier CSV (.csv).',
+    ), false);
+  },
+});
+
+upload.MAX_TABLEUR = MAX_TABLEUR;
+
 module.exports = upload;

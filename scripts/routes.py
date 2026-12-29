@@ -36,6 +36,7 @@ MONTAGE = {
     "portefeuille.route.js": "/portefeuille",
     "story.route.js": "/stories",
     "reputation.route.js": "/reputation",
+    "importCatalogue.route.js": "/catalogue-import",
 }
 
 MOTIF = re.compile(

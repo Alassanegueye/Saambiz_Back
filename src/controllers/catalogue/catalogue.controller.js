@@ -16,8 +16,12 @@ const apprendre = (req, geste) => {
 
 /** Catalogue public : ouvert aux invités, enrichi si le client est connecté. */
 exports.lister = asyncHandler(async (req, res) => {
-  const { categorie, boutique, q, tri, promo, page, limit } = req.query;
-  const resultat = await CatalogueService.lister({ categorie, boutique, q, tri, promo, page, limit });
+  const {
+    categorie, boutique, q, tri, promo, page, limit, codeBarres,
+  } = req.query;
+  const resultat = await CatalogueService.lister({
+    categorie, boutique, q, tri, promo, page, limit, codeBarres,
+  });
   res.json({ success: true, ...resultat });
 
   // Seule la première page compte : faire défiler n'est pas un nouveau geste.
@@ -68,6 +72,23 @@ exports.rechercherBoutiques = asyncHandler(async (req, res) => {
   apprendre(req, () => AccueilService.enregistrerAffinites(
     req.user.id, resultat.boutiques.slice(0, 5).map((b) => b.categorie), 'recherche',
   ));
+});
+
+/**
+ * Les boutiques à épingler sur une carte, autour d'un point.
+ *
+ * Aucune visite n'est enregistrée ici, contrairement à la fiche : regarder
+ * une épingle n'est pas entrer dans une boutique, et compter l'un pour
+ * l'autre gonflerait les statistiques du vendeur d'un trafic qui n'existe pas.
+ */
+exports.boutiquesSurCarte = asyncHandler(async (req, res) => {
+  const resultat = await CatalogueService.boutiquesSurCarte({
+    lat: req.query.lat,
+    lng: req.query.lng,
+    rayon: req.query.rayon,
+    limit: req.query.limit,
+  });
+  res.json({ success: true, ...resultat });
 });
 
 exports.boutique = asyncHandler(async (req, res) => {

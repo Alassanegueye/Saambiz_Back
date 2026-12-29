@@ -2,7 +2,7 @@ const { Op, literal } = require('sequelize');
 const {
   Produit, Boutique, Utilisateur, Categorie, Promotion, ProduitImage, Avis,
 } = require('../../models');
-const { NotFoundError } = require('../../errors/AppError');
+const { NotFoundError, BadRequestError } = require('../../errors/AppError');
 const CategorieService = require('../categories/categorie.service');
 const choisirDansTable = require('../../utils/choixDansTable');
 const rechercheFloue = require('./rechercheFloue');
@@ -64,6 +64,14 @@ const ACHETABLE = literal(
 const TRIS = {
   recents: [['createdAt', 'DESC']],
   populaires: [['nombre_ventes', 'DESC'], ['vues', 'DESC'], ['createdAt', 'DESC']],
+  // `ventes` et `vues` à côté de `populaires`, qui mêle les deux.
+  //
+  // Les rayons « Top des ventes » et « Les plus consultés » ne disent pas la
+  // même chose, et c'est tout leur intérêt : un article très regardé et peu
+  // acheté est un article dont le prix ou la photo ne va pas. Les fondre
+  // dans un seul tri effacerait précisément l'écart qui informe.
+  ventes: [['nombre_ventes', 'DESC'], ['createdAt', 'DESC']],
+  vues: [['vues', 'DESC'], ['createdAt', 'DESC']],
   prix_asc: [[literal(PRIX_EFFECTIF), 'ASC']],
   prix_desc: [[literal(PRIX_EFFECTIF), 'DESC']],
   promos: [[literal(PRIX_EFFECTIF + ' / NULLIF("Produit"."prix", 0)'), 'ASC']],
@@ -295,6 +303,37 @@ class CatalogueService {
     if (enPromo) et.push(EN_PROMO);
     if (f.exclure) where.id = { [Op.ne]: f.exclure };
 
+    // ── POURQUOI UN SEUIL SUR LES RAYONS CLASSÉS ──
+    //
+    // « Top des ventes » trié sans filtre remonte, sur une place jeune, des
+    // articles à zéro vente : le tri n'a rien à départager, alors il rend
+    // n'importe quoi dans l'ordre d'arrivée. Le rayon affiche donc les mêmes
+    // produits que « Nouveautés » sous un titre qui promet autre chose — et
+    // l'acheteur qui s'en aperçoit cesse de croire aux deux.
+    //
+    // Avec le seuil, le rayon est parfois court, parfois vide. C'est
+    // préférable : l'accueil n'affiche pas une section vide (voir
+    // `accueil.service`), et ce qu'il affiche est vrai.
+    if (f.ventesMin) where.nombre_ventes = { [Op.gte]: Number(f.ventesMin) };
+    if (f.vuesMin) where.vues = { [Op.gte]: Number(f.vuesMin) };
+
+    // Le code-barres scanné par l'acheteur en rayon.
+    //
+    // Égalité stricte, et seulement des chiffres : un code-barres est une
+    // suite de chiffres, et le passer en `iLike` avec des `%` transformerait
+    // un scan en recherche partielle — « 618 » rendrait tout le catalogue
+    // d'un fabricant.
+    //
+    // La recherche porte sur TOUTE la place, pas sur une boutique : l'intérêt
+    // du scan est justement de savoir qui d'autre vend cet article, et à
+    // quel prix.
+    if (f.codeBarres) {
+      const chiffres = String(f.codeBarres).replace(/[^0-9]/g, '').slice(0, 32);
+      // Une chaîne vide rendrait `code_barres = ''`, donc aucun résultat, ce
+      // qui est la bonne réponse : un scan illisible ne trouve rien.
+      where.code_barres = chiffres;
+    }
+
     // ── La recherche, et sa tolérance aux fautes ──
     //
     // Avant : une comparaison littérale, et rien d'autre. « chaussre » ne
@@ -445,6 +484,114 @@ class CatalogueService {
       total: count,
       page: numero,
       pages: Math.ceil(count / parPage),
+    };
+  }
+
+  /**
+   * Les boutiques à placer sur une carte, autour d'un point.
+   *
+   * ── POURQUOI UNE MÉTHODE À PART, ET PAS `boutiquesProches` ──
+   *
+   * `AcheteurService.boutiquesProches` existait déjà, mais ne convient pas à
+   * une carte, pour quatre raisons :
+   *
+   *  • elle exige un compte, alors qu'un visiteur sans compte parcourt tout
+   *    le catalogue — lui fermer la carte, c'est lui cacher précisément ce
+   *    qui pourrait le décider à s'inscrire ;
+   *  • elle ne filtre ni `statut` ni le vendeur : une boutique suspendue
+   *    apparaissait sur le résultat ;
+   *  • elle n'a aucune limite : à 500 km de rayon, elle rend toute la base ;
+   *  • elle renvoie la ligne entière, blocs de vitrine compris — des dizaines
+   *    de kilo-octets par épingle, pour afficher un nom et un logo.
+   *
+   * Elle reste en place pour ses appelants ; celle-ci sert la carte.
+   *
+   * ── LES COORDONNÉES SONT RENDUES, ET C'EST LE SEUL ENDROIT ──
+   *
+   * Nulle part ailleurs l'API publique ne donne la position d'une boutique.
+   * Ici il le faut : une épingle sans coordonnées ne se pose pas. Ce n'est pas
+   * une fuite — c'est l'adresse d'un commerce, que son vendeur a saisie pour
+   * être trouvé. Les boutiques qui n'en ont pas saisi restent absentes de la
+   * carte, ce qui est la bonne réponse : on ne devine pas une position.
+   */
+  static async boutiquesSurCarte({ lat, lng, rayon, limit } = {}) {
+    const latitude = parseFloat(lat);
+    const longitude = parseFloat(lng);
+    // 25 km par défaut : de quoi couvrir Dakar et sa banlieue d'un seul
+    // écran. Plafonné à 200 — au-delà, la carte montre un pays, et une
+    // épingle n'y veut plus rien dire.
+    const rayonKm = Math.min(Math.max(parseFloat(rayon) || 25, 1), 200);
+    const limite = Math.min(Math.max(parseInt(limit, 10) || 100, 1), 300);
+
+    if (
+      Number.isNaN(latitude) || Number.isNaN(longitude)
+      || latitude < -90 || latitude > 90
+      || longitude < -180 || longitude > 180
+    ) {
+      throw new BadRequestError('Coordonnées GPS invalides');
+    }
+
+    // `LEAST`/`GREATEST` autour de l'argument de `acos` : les arrondis en
+    // virgule flottante produisent parfois 1.0000000000000002 pour un point
+    // confondu avec le centre, et `acos` rend alors NaN — donc une distance
+    // nulle devenait une boutique sans distance.
+    const formule = `
+      6371 * acos(
+        LEAST(1, GREATEST(-1,
+          cos(radians(${latitude})) * cos(radians(CAST(latitude AS float))) *
+          cos(radians(CAST(longitude AS float)) - radians(${longitude})) +
+          sin(radians(${latitude})) * sin(radians(CAST(latitude AS float)))
+        ))
+      )`;
+
+    const boutiques = await Boutique.findAll({
+      attributes: [
+        'id', 'nom', 'slug', 'logo', 'categorie', 'ville', 'localisation',
+        'latitude', 'longitude', 'telephone', 'whatsapp',
+        [literal(formule), 'distance'],
+      ],
+      where: {
+        statut: 'actif',
+        enPause: false,
+        latitude: { [Op.ne]: null },
+        longitude: { [Op.ne]: null },
+        // Le rayon est appliqué DANS le WHERE et non en `having` : sans
+        // `group by`, PostgreSQL accepte `having`, mais il s'évalue après le
+        // tri et la limite — on rendait donc les 100 plus proches, puis on en
+        // écartait, et la carte arrivait à moitié vide.
+        [Op.and]: [literal(`${formule} <= ${rayonKm}`)],
+      },
+      include: [{
+        model: Utilisateur,
+        as: 'vendeur',
+        attributes: ['id', 'statutValidation'],
+        where: { statut: 'actif' },
+        required: true,
+      }],
+      order: [[literal('distance'), 'ASC']],
+      limit: limite,
+    });
+
+    return {
+      centre: { latitude, longitude },
+      rayonKm,
+      boutiques: boutiques.map((b) => {
+        const brut = b.toJSON();
+        return {
+          id: brut.id,
+          nom: brut.nom,
+          slug: brut.slug,
+          logo: brut.logo,
+          categorie: brut.categorie,
+          localisation: brut.localisation || brut.ville || '',
+          telephone: brut.telephone,
+          whatsapp: brut.whatsapp,
+          latitude: Number(brut.latitude),
+          longitude: Number(brut.longitude),
+          distanceKm: Math.round(Number(brut.distance) * 10) / 10,
+          verifiee: brut.vendeur?.statutValidation === 'approuve',
+        };
+      }),
     };
   }
 

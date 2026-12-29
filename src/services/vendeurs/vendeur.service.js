@@ -42,7 +42,7 @@ const SLUGS_RESERVES = [
 ];
 
 // Champs modifiables sur un Produit (liste blanche)
-const PRODUIT_FIELDS = ['nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'quantite', 'categorieId', 'marque', 'attributs', 'disponible', 'videoUrl'];
+const PRODUIT_FIELDS = ['nom', 'description', 'prix', 'prix_promo', 'prix_devises', 'quantite', 'categorieId', 'marque', 'attributs', 'disponible', 'videoUrl', 'code_barres'];
 
 // Champs modifiables sur une Boutique (liste blanche)
 const BOUTIQUE_FIELDS = ['nom', 'slug', 'description', 'slogan', 'localisation', 'telephone', 'whatsapp', 'ville', 'latitude', 'longitude', 'banniere', 'couleur_theme', 'categorie'];
@@ -89,7 +89,8 @@ class VendeurService {
   // -------------------- AJOUTER PRODUIT --------------------
   static async ajouterProduit(vendeurId, {
     nom, description, prix, prix_promo, prix_devises, quantite, categorieId,
-    image, marque, attributs, disponible, variantes, nomVendeur, videoUrl
+    image, marque, attributs, disponible, variantes, nomVendeur, videoUrl,
+    code_barres,
   }) {
     const t = await sequelize.transaction();
     try {
@@ -113,7 +114,10 @@ class VendeurService {
         nom, description, prix, prix_promo: prix_promo || null,
         prix_devises: devises ?? null,
         quantite, image: imageUrl, videoUrl: video,
-        vendeurId, categorieId, marque, attributs: attributsParsed, disponible
+        vendeurId, categorieId, marque, attributs: attributsParsed, disponible,
+        // Seuls les chiffres : un scan rend parfois des espaces ou un tiret,
+        // et « 618 110 010 » ne retrouverait jamais « 618110010 ».
+        code_barres: String(code_barres || '').replace(/[^0-9]/g, '').slice(0, 32) || null,
       }, { transaction: t });
 
       // Stock par variante. Quand le vendeur en déclare, `quantite` n'est plus

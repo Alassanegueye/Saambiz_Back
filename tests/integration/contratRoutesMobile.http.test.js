@@ -21,7 +21,7 @@
  * Les deux adresses sont couvertes : `/saambiz/v1` (référence) et `/saambiz`
  * (alias historique, encore appelé par les applications installées).
  *
- * 168 routes, dont 135 protégées.
+ * 173 routes, dont 138 protégées.
  */
 
 const request = require('supertest');
@@ -79,8 +79,13 @@ const ROUTES = [
   { methode: 'DELETE', chemin: '/avis/produit/:produitId', url: '/avis/produit/3f6c1c2e-0000-4000-8000-000000000000', protegee: true },
   { methode: 'GET', chemin: '/avis/produit/:produitId', url: '/avis/produit/3f6c1c2e-0000-4000-8000-000000000000', protegee: false },
   { methode: 'GET', chemin: '/avis/produit/:produitId/mon-avis', url: '/avis/produit/3f6c1c2e-0000-4000-8000-000000000000/mon-avis', protegee: true },
+  { methode: 'POST', chemin: '/catalogue-import', url: '/catalogue-import', protegee: true },
+  { methode: 'POST', chemin: '/catalogue-import/apercu', url: '/catalogue-import/apercu', protegee: true },
+  { methode: 'GET', chemin: '/catalogue-import/code-barres/:code', url: '/catalogue-import/code-barres/3f6c1c2e-0000-4000-8000-000000000000', protegee: false },
+  { methode: 'GET', chemin: '/catalogue-import/modele', url: '/catalogue-import/modele', protegee: true },
   { methode: 'GET', chemin: '/catalogue/boutiques', url: '/catalogue/boutiques', protegee: false },
   { methode: 'GET', chemin: '/catalogue/boutiques/:id', url: '/catalogue/boutiques/3f6c1c2e-0000-4000-8000-000000000000', protegee: false },
+  { methode: 'GET', chemin: '/catalogue/boutiques/carte', url: '/catalogue/boutiques/carte', protegee: false },
   { methode: 'GET', chemin: '/catalogue/produits', url: '/catalogue/produits', protegee: false },
   { methode: 'GET', chemin: '/catalogue/produits/:id', url: '/catalogue/produits/3f6c1c2e-0000-4000-8000-000000000000', protegee: false },
   { methode: 'GET', chemin: '/catalogue/promotions', url: '/catalogue/promotions', protegee: false },
@@ -207,8 +212,8 @@ function appeler(base, route) {
 
 describe('Contrat des routes mobiles', () => {
   it('l\'inventaire couvre bien toutes les routes attendues', () => {
-    expect(ROUTES).toHaveLength(168);
-    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(135);
+    expect(ROUTES).toHaveLength(173);
+    expect(ROUTES.filter((r) => r.protegee)).toHaveLength(138);
   });
 
   describe.each(['/saambiz/v1', '/saambiz'])('adresse %s', (base) => {

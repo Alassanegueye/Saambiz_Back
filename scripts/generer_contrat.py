@@ -71,6 +71,11 @@ PROTEGEES_UNITAIRES = {
     # (ils n'ont de sens qu'avant l'achat), mais le détail de SA PROPRE
     # réputation — ce qui lui manque pour le badge — est au vendeur seul.
     ("GET", "/reputation/ma-reputation"),
+    # Import du catalogue : écrire dans la boutique de quelqu'un. Le scan de
+    # code-barres, lui, est une recherche comme une autre et reste ouvert.
+    ("GET", "/catalogue-import/modele"),
+    ("POST", "/catalogue-import/apercu"),
+    ("POST", "/catalogue-import"),
 }
 
 # Routes ouvertes aux visiteurs sans compte malgré leur préfixe, pour deux

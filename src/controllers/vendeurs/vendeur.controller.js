@@ -48,7 +48,7 @@ class VendeurController {
   // -------------------- AJOUTER PRODUIT --------------------
   static ajouterProduit = asyncHandler(async (req, res) => {
     const vendeurId = req.user.id;
-    const { nom, description, prix, prix_promo, prix_devises, quantite, categorieId, marque, attributs, disponible, variantes, videoUrl } = req.body;
+    const { nom, description, prix, prix_promo, prix_devises, quantite, categorieId, marque, attributs, disponible, variantes, videoUrl, code_barres } = req.body;
     const image = req.file;
     const nomVendeur = `${req.user.prenom || ''} ${req.user.nom || ''}`.trim();
 
@@ -73,6 +73,9 @@ class VendeurController {
       // galerie passe, elle, par POST /produit/:id/video après la création :
       // le produit doit exister pour qu'on sache où ranger le fichier.
       videoUrl,
+      // Le code-barres, scanné depuis le formulaire. Facultatif : la plupart
+      // des articles vendus ici n'en portent pas (artisanat, couture, frais).
+      code_barres,
       nomVendeur
     });
 

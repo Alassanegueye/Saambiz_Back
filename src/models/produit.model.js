@@ -54,6 +54,39 @@ const Produit = sequelize.define('Produit', {
     type: DataTypes.STRING,
     allowNull: true,
   },
+
+  /**
+   * Le code-barres de l'article : EAN-13, UPC-A, ou ce que le vendeur a
+   * scanné.
+   *
+   * ── POURQUOI IL N'EST PAS UNIQUE ──
+   *
+   * La tentation serait de poser une contrainte d'unicité. Elle serait
+   * fausse : un code-barres identifie un PRODUIT DU FABRICANT, pas l'article
+   * d'un commerçant. Deux boutiques qui vendent la même bouteille d'huile
+   * portent légitimement le même code, et le leur interdire reviendrait à
+   * réserver chaque référence du monde au premier vendeur qui l'a saisie.
+   *
+   * Il n'est unique ni globalement, ni même par vendeur : un commerçant peut
+   * lister le même article en deux conditionnements.
+   *
+   * ── À QUOI IL SERT, DONC ──
+   *
+   * À retrouver un article d'un coup de caméra, chez le vendeur comme chez
+   * l'acheteur, au lieu de le chercher par son nom. C'est un raccourci, pas
+   * une clé.
+   *
+   * L'index est posé par la migration, PAS ici : `bootstrap.js` appelle
+   * `sync()` avant `migrate()`, et `sync` réconcilie les index sans ajouter
+   * les colonnes. Déclaré ici, le CREATE INDEX partirait sur une base où
+   * `code_barres` n'existe pas encore, PostgreSQL refuserait, et le serveur
+   * ne démarrerait pas — toute l'API en 502. C'est arrivé pour
+   * `refresh_token.famille` du 4 au 6 décembre 2026.
+   */
+  code_barres: {
+    type: DataTypes.STRING(32),
+    allowNull: true,
+  },
   // Variantes libres définies par le vendeur : { tailles: [...], couleurs: [...], ... }
   attributs: {
     type: DataTypes.JSONB,

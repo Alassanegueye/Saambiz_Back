@@ -40,6 +40,15 @@ const DECROISSANCE = 0.98;
 const MAX_RECHERCHES = 20;
 const RAYON_DEFAUT_KM = 10;
 
+// Combien de visites font un produit « consulté ».
+//
+// Cinq, et non une : la première visite d'un produit est souvent celle de son
+// propre vendeur ou d'un passant. À un, le rayon « Les plus consultés »
+// remonterait des articles que personne n'a vraiment regardés, et dirait donc
+// le contraire de son titre. Les ventes, elles, se comptent à partir d'une :
+// une vente est une vente.
+const SEUIL_VUES = 5;
+
 class AccueilService {
   // ==========================================================
   // PRÉFÉRENCES
@@ -282,6 +291,14 @@ class AccueilService {
         return produits((await CatalogueService.promotions({ limit: limite })).produits);
       case 'nouveautes':
         return produits((await CatalogueService.lister({ tri: 'recents', limit: limite })).produits);
+      case 'topVentes':
+        return produits((await CatalogueService.lister({
+          tri: 'ventes', ventesMin: 1, limit: limite,
+        })).produits);
+      case 'plusConsultes':
+        return produits((await CatalogueService.lister({
+          tri: 'vues', vuesMin: SEUIL_VUES, limit: limite,
+        })).produits);
       case 'produitsPourVous':
         return produits((await this._produitsPourVous(categoriesRetenues, limite)).produits);
       case 'dapresRecherches':
@@ -319,6 +336,7 @@ class AccueilService {
     const [
       listeCategories, promotionsBrutes, nouveautesBrutes, produitsPourVous, dapresRecherches,
       abonnements, suivies, pourVous, proches, meilleures, nouvelles, aDecouvrir,
+      topVentesBrutes, plusConsultesBrutes,
     ] = await Promise.all([
       CategorieService.getAllCategories().then((r) => r.categories),
       // Produits au format du catalogue : mêmes cartes, même fiche, avec la
@@ -337,6 +355,12 @@ class AccueilService {
       this._meilleuresBoutiques(),
       this._nouvellesBoutiques(),
       this._aDecouvrir(categoriesRetenues),
+      // Les deux rayons classés. Chacun porte son seuil : un « Top des
+      // ventes » qui remonte des articles à zéro vente ment sur son titre.
+      CatalogueService.lister({ tri: 'ventes', ventesMin: 1, limit: 40 })
+        .then((r) => r.produits),
+      CatalogueService.lister({ tri: 'vues', vuesMin: SEUIL_VUES, limit: 40 })
+        .then((r) => r.produits),
     ]);
 
     // Promotions et nouveautés pour tout le monde, mais dans l'ordre du
@@ -344,6 +368,11 @@ class AccueilService {
     const promotions = this._prioriser(promotionsBrutes, idsSuivies, categoriesRetenues).slice(0, 12);
     const nouveautes = this._prioriser(nouveautesBrutes, idsSuivies, categoriesRetenues).slice(0, 12);
     const promosSuivies = promotions.filter((p) => idsSuivies.has(p.boutique?.id)).length;
+
+    // Coupés à douze comme les autres carrousels, mais SANS `_prioriser` :
+    // voir le commentaire au-dessus des deux sections.
+    const topVentes = topVentesBrutes.slice(0, 12);
+    const plusConsultes = plusConsultesBrutes.slice(0, 12);
 
     const sections = [];
 
@@ -402,6 +431,33 @@ class AccueilService {
         titre: 'Nouveautés',
         type: 'produits',
         elements: nouveautes,
+      });
+    }
+    // ── LES DEUX RAYONS CLASSÉS, ET POURQUOI ILS NE SONT PAS PERSONNALISÉS ──
+    //
+    // `_prioriser` remonterait les boutiques suivies du client en tête. Ce
+    // serait une erreur ici : « Top des ventes » est censé dire ce que TOUTE
+    // la place achète, et c'est précisément ce qui le rend utile — une
+    // découverte, pas un reflet de ses propres habitudes, que les rangées
+    // « Chez vos boutiques » et « Pour vous » lui renvoient déjà.
+    //
+    // Les deux restent donc dans leur ordre brut, et ils sont les mêmes pour
+    // tout le monde.
+    if (topVentes.length) {
+      sections.push({
+        cle: 'topVentes',
+        titre: 'Top des ventes',
+        sousTitre: 'Ce qui part le plus sur SaamBiz',
+        type: 'produits',
+        elements: topVentes,
+      });
+    }
+    if (plusConsultes.length) {
+      sections.push({
+        cle: 'plusConsultes',
+        titre: 'Les plus consultés',
+        type: 'produits',
+        elements: plusConsultes,
       });
     }
     // Les boutiques suivies d'abord parmi les boutiques : c'est le choix

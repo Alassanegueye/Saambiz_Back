@@ -217,6 +217,24 @@ en premier, pour qu'un `startswith("paiement.")` sorte tout un domaine.
 > `story.media_remplace` est la ligne à regarder si un vendeur se plaint que
 > ses vues ont disparu : c'est la réponse, et elle est voulue.
 
+### Catalogue
+
+| Action | Niveau | Quand | Champs utiles |
+|---|---|---|---|
+| `catalogue.importe` | info | un vendeur crée des articles depuis un fichier CSV | `vendeurId`, `lignes`, `crees`, `doublons`, `erreurs` |
+
+> **C'est la ligne à lire quand un vendeur dit « mes produits ont disparu »
+> ou « il y en a en double ».** `lignes` est ce que le fichier contenait,
+> `crees` ce qui a réellement été écrit, `doublons` ce qui existait déjà et
+> n'a donc pas été recréé, `erreurs` ce qui a été refusé.
+>
+> `crees` inférieur à `lignes` n'est pas une anomalie : c'est le
+> fonctionnement normal d'un second envoi du même fichier, que l'anti-doublon
+> rend volontairement sans effet.
+>
+> Le CONTENU du fichier n'est jamais journalisé — ni les noms, ni les prix.
+> Seuls les comptes le sont.
+
 ### Administration
 
 Toutes les actions passant par le journal d'audit sont **aussi** écrites sur la
