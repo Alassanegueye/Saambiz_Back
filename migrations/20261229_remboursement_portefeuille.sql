@@ -1,0 +1,42 @@
+-- Le remboursement reprend l'argent au vendeur.
+--
+-- ── LA FUITE QUE CE FICHIER FERME ──
+--
+-- Le portefeuille est crédité au passage de la commande à « livrée »
+-- (`portefeuille.service.js`, `estDue`). Or une demande de retour ne peut
+-- s'ouvrir QUE sur une commande livrée (`demandeRetour.service.js`) : tout
+-- retour arrive donc forcément APRÈS que l'argent a été crédité.
+--
+-- Et quand l'administration acceptait le retour, elle écrivait
+-- `statutPaiement = 'rembourse'` sur la commande… et rien d'autre. Aucun débit.
+-- L'acheteur était remboursé, le vendeur gardait la somme, et la plateforme
+-- payait la différence — deux fois, sans que rien ne le signale.
+--
+-- Il n'existait même pas de type de mouvement pour le dire : `vente`,
+-- `versement`, `annulation_versement`, `ajustement`. Reprendre l'argent
+-- supposait qu'un administrateur pense à saisir un `ajustement` négatif à la
+-- main, de tête, du bon montant.
+--
+-- ── POURQUOI PAS `ajustement` ──
+--
+-- Parce qu'un `ajustement` ne dit pas pourquoi. Le jour où un vendeur conteste
+-- son solde, il faut pouvoir montrer la ligne et la commande qu'elle reprend.
+-- Un type dédié rend aussi l'opération IDEMPOTENTE : l'index unique
+-- `(commande_id, type)` interdit un second remboursement sur la même commande,
+-- ce qu'un `ajustement` — qui peut légitimement se répéter — ne pourrait pas
+-- garantir.
+--
+-- Pas de BEGIN/COMMIT dans ce fichier : avant PostgreSQL 12, ALTER TYPE …
+-- ADD VALUE refuse de s'exécuter dans un bloc de transaction. L'instruction
+-- est de toute façon atomique et rejouable.
+
+-- Sur une base vierge, `sync()` passe AVANT `migrate()` et crée déjà le type
+-- avec cette valeur : l'instruction ne fait alors rien. Elle sert aux bases
+-- existantes, où `sync` n'ajoute jamais une valeur à un type déjà créé — le
+-- même piège que 'acceptee' le 2026-11-05 et 'produit' le 2026-12-28.
+--
+-- Sans elle, `MouvementPortefeuille.create({ type: 'remboursement' })` échoue,
+-- et il échoue PENDANT que l'administration accepte un retour : la demande
+-- resterait « en attente » et le retour ne serait jamais tranché.
+ALTER TYPE enum_mouvement_portefeuille_type
+  ADD VALUE IF NOT EXISTS 'remboursement';

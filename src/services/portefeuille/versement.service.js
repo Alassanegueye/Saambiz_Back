@@ -74,10 +74,21 @@ class VersementService {
         );
       }
 
-      const disponible = argent(compte.soldeDisponible);
+      // Ce qui est en arbitrage ne se retire pas.
+      //
+      // Relu ICI, dans la transaction qui écrit le débit, et pas seulement
+      // dans `resume()` : l'écran peut avoir été chargé avant l'ouverture du
+      // litige, et c'est ce contrôle-ci — le dernier avant l'argent — qui doit
+      // trancher. Le gel ne porte que sur les commandes contestées, jamais sur
+      // le solde entier (voir `portefeuille.service.js`, `montantGele`).
+      const gele = await PortefeuilleService.montantGele(vendeurId, t);
+      const disponible = argent(Math.max(0, argent(compte.soldeDisponible) - gele));
       if (somme > disponible) {
         throw new BadRequestError(
-          `Votre solde disponible est de ${disponible} FCFA.`,
+          gele > 0
+            ? `Votre solde disponible est de ${disponible} FCFA : ${gele} FCFA `
+              + 'sont bloqués le temps qu’une demande de retour soit tranchée.'
+            : `Votre solde disponible est de ${disponible} FCFA.`,
         );
       }
 

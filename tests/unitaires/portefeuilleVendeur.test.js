@@ -83,6 +83,25 @@ const compte = (solde = 0) => ({
   save: jest.fn(async function sauver() { return this; }),
 });
 
+/**
+ * Fait répondre le grand livre comme PostgreSQL le ferait.
+ *
+ * `sum` est appelé pour trois questions différentes sur la même table, et
+ * elles ne se distinguent que par leur clause : le SOLDE entier (sans `type`),
+ * le TOTAL VERSÉ (`type: 'versement'`), et la PART GELÉE par un arbitrage de
+ * retour (`type: 'vente'` restreint à des commandes contestées). Un
+ * `mockResolvedValue` unique rendrait la même somme aux trois — et ferait,
+ * par exemple, geler l'intégralité du solde.
+ */
+function grandLivre(solde, { gele = 0, verse = 0 } = {}) {
+  mockMouvement.sum.mockImplementation(async (champ, options) => {
+    const where = options?.where || {};
+    if (where.type === 'versement') return verse;
+    if (where.type === 'vente' && where.commandeId) return gele;
+    return solde;
+  });
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockMouvement.sum.mockResolvedValue(0);
@@ -256,10 +275,7 @@ describe('Le rattrapage', () => {
 
 describe('Le résumé', () => {
   test('sépare ce qui est versable de ce qui arrive', async () => {
-    mockMouvement.sum.mockImplementation(async (champ, options) => {
-      if (options.where.type === 'versement') return -10000;
-      return 45000;
-    });
+    grandLivre(45000, { verse: -10000 });
     mockCommande.sum.mockResolvedValue(18000);
 
     const resume = await PortefeuilleService.resume(VENDEUR);
@@ -282,7 +298,7 @@ describe('Le résumé', () => {
   });
 
   test('un solde sous le minimum interdit la demande', async () => {
-    mockMouvement.sum.mockResolvedValue(500);
+    grandLivre(500);
     const resume = await PortefeuilleService.resume(VENDEUR);
     expect(resume.disponible).toBe(500);
     expect(resume.versementPossible).toBe(false);
@@ -291,7 +307,7 @@ describe('Le résumé', () => {
   });
 
   test('une demande en cours interdit la suivante', async () => {
-    mockMouvement.sum.mockResolvedValue(90000);
+    grandLivre(90000);
     mockVersement.findOne.mockResolvedValue({
       id: 'v-1', montant: 50000, methode: 'wave', createdAt: new Date('2026-12-18'),
     });

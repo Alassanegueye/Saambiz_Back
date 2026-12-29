@@ -1,7 +1,10 @@
 // services/commandes/demandeRetour.service.js
 // Workflow de retour / remboursement d'une commande livrée
+const sequelize = require('../../config/db');
 const { DemandeRetour, Commande, Utilisateur, Boutique } = require('../../models');
 const NotificationService = require('../notifications/notification.service');
+const PortefeuilleService = require('../portefeuille/portefeuille.service');
+const { tracerAction } = require('../../utils/journalActions');
 const { BadRequestError, ForbiddenError, NotFoundError } = require('../../errors/AppError');
 
 // Dix par page, et une borne haute : la copie locale de ce calcul prenait
@@ -124,28 +127,68 @@ class DemandeRetourService {
   }
 
   // -------------------- ADMIN : traiter une demande --------------------
+  /**
+   * L'administration tranche : le retour est accepté ou refusé.
+   *
+   * ── ACCEPTER UN RETOUR REPREND L'ARGENT AU VENDEUR ──
+   *
+   * C'est ce qui manquait, et c'était une fuite. Ce chemin écrivait
+   * `statutPaiement = 'rembourse'` sur la commande et prévenait l'acheteur —
+   * sans jamais toucher au portefeuille du vendeur, déjà crédité à la
+   * livraison. On remboursait donc l'acheteur pendant que le vendeur gardait
+   * la somme, et la plateforme payait deux fois, sans trace.
+   *
+   * ── LES TROIS ÉCRITURES NE FONT QU'UNE ──
+   *
+   * La demande, la commande et le portefeuille changent DANS LA MÊME
+   * transaction. Elles étaient enregistrées l'une après l'autre : un échec
+   * entre les deux laissait une demande « acceptée » sur une commande non
+   * remboursée. Avec un débit d'argent en troisième position, ce découpage
+   * devenait intenable — l'état « remboursé mais pas repris » est exactement
+   * celui qu'on vient de corriger.
+   *
+   * La notification, elle, part APRÈS le `commit` : prévenir l'acheteur d'un
+   * remboursement que la base vient d'annuler serait pire que de ne rien dire.
+   */
   static async traiterDemande(demandeId, { action, reponseAdmin }) {
     if (!['accepter', 'refuser'].includes(action)) {
       throw new BadRequestError("L'action doit être 'accepter' ou 'refuser'");
     }
 
-    const demande = await DemandeRetour.findByPk(demandeId);
-    if (!demande) throw new NotFoundError('Demande de retour introuvable');
-    if (demande.statut !== 'en_attente') {
-      throw new BadRequestError('Cette demande a déjà été traitée.');
-    }
+    const { demande, commande, debit } = await sequelize.transaction(async (t) => {
+      // Sous verrou : deux administrateurs qui ouvrent la même demande et
+      // cliquent ensemble passeraient sinon tous les deux le contrôle
+      // « déjà traitée », et le remboursement serait décidé deux fois.
+      const dmd = await DemandeRetour.findByPk(demandeId, {
+        transaction: t, lock: t.LOCK.UPDATE,
+      });
+      if (!dmd) throw new NotFoundError('Demande de retour introuvable');
+      if (dmd.statut !== 'en_attente') {
+        throw new BadRequestError('Cette demande a déjà été traitée.');
+      }
 
-    const commande = await Commande.findByPk(demande.commandeId);
-    if (!commande) throw new NotFoundError('Commande introuvable');
+      const cmd = await Commande.findByPk(dmd.commandeId, { transaction: t });
+      if (!cmd) throw new NotFoundError('Commande introuvable');
 
-    if (action === 'accepter') {
-      demande.statut = 'acceptee';
-      demande.reponseAdmin = reponseAdmin || null;
-      await demande.save();
+      dmd.statut = action === 'accepter' ? 'acceptee' : 'refusee';
+      dmd.reponseAdmin = reponseAdmin || null;
+      await dmd.save({ transaction: t });
 
-      commande.statutPaiement = 'rembourse';
-      await commande.save();
+      let mouvement = null;
+      if (action === 'accepter') {
+        cmd.statutPaiement = 'rembourse';
+        await cmd.save({ transaction: t });
 
+        // Le débit. Idempotent, et sans effet sur une commande payée à la
+        // livraison — le vendeur avait alors l'argent en main, la plateforme
+        // n'a rien à lui reprendre (voir `debiterRemboursement`).
+        mouvement = await PortefeuilleService.debiterRemboursement(cmd, t);
+      }
+
+      return { demande: dmd, commande: cmd, debit: mouvement };
+    });
+
+    if (demande.statut === 'acceptee') {
       await DemandeRetourService._notifierAcheteur(
         commande.acheteurId,
         'Retour accepté',
@@ -153,10 +196,6 @@ class DemandeRetourService {
         commande.vendeurId,
       );
     } else {
-      demande.statut = 'refusee';
-      demande.reponseAdmin = reponseAdmin || null;
-      await demande.save();
-
       await DemandeRetourService._notifierAcheteur(
         commande.acheteurId,
         'Retour refusé',
@@ -164,6 +203,21 @@ class DemandeRetourService {
         commande.vendeurId,
       );
     }
+
+    tracerAction(
+      action === 'accepter' ? 'retour.accepte' : 'retour.refuse',
+      {
+        demandeId: demande.id,
+        commandeId: commande.id,
+        reference: commande.referenceCommande,
+        vendeurId: commande.vendeurId,
+        montant: Number(commande.montantTotal || 0),
+        // Ce que le portefeuille a réellement perdu. Différent de `montant` :
+        // le vendeur n'avait touché que sa part, commission déduite. À 0 sur
+        // une commande payée en main propre, où il n'y avait rien à reprendre.
+        montantRepris: debit ? Math.abs(Number(debit.montant)) : 0,
+      },
+    );
 
     return demande;
   }

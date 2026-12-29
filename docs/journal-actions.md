@@ -157,7 +157,28 @@ en premier, pour qu'un `startswith("paiement.")` sorte tout un domaine.
 | `versement.demande` | info | un vendeur réclame son argent | `versementId`, `vendeurId`, `montant`, `methode` |
 | `versement.paye` | info | **la plateforme envoie de l'argent à un vendeur** | `versementId`, `vendeurId`, `adminId`, `montant`, `reference` |
 | `versement.rejete` | info | la demande est refusée, le montant est restitué au solde | `versementId`, `adminId`, `motifRejet` |
+| `retour.accepte` | info | **l'argent d'une vente est repris au vendeur** | `demandeId`, `commandeId`, `reference`, `vendeurId`, `montant`, `montantRepris` |
+| `retour.refuse` | info | le retour est écarté, le vendeur garde la somme | `demandeId`, `commandeId`, `reference`, `vendeurId`, `montant`, `montantRepris` |
 | `abonnement.offert` | info | un administrateur accorde un abonnement gratuit | `adminId`, `vendeurId`, `dateFin` |
+
+> **Quand un vendeur demande pourquoi son solde a baissé**, c'est
+> `retour.accepte` qu'il faut chercher : la vente lui avait été créditée à la
+> livraison, et l'acceptation du retour la lui reprend.
+>
+> Deux montants y figurent, et ils ne sont pas les mêmes. `montant` est le
+> total payé par l'acheteur ; `montantRepris` est ce que le portefeuille a
+> réellement perdu, c'est-à-dire la part du vendeur, commission déduite. C'est
+> ce second chiffre qu'il faut citer au vendeur. Il est **relu** sur la ligne
+> `vente` du grand livre, jamais recalculé : le taux de commission peut avoir
+> changé entre la vente et le retour.
+>
+> `montantRepris: 0` sur un `retour.accepte` n'est pas un bug : la commande
+> était payée en main propre, le vendeur avait l'argent directement, la
+> plateforme n'a rien à lui reprendre.
+>
+> Le solde peut devenir **négatif** si le versement était déjà parti avant
+> l'arbitrage : la dette suit alors le vendeur et s'éteint sur ses ventes
+> suivantes. Ce n'est pas une anomalie à corriger à la main.
 
 ### Commandes
 

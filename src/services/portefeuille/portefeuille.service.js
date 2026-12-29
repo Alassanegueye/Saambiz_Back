@@ -26,6 +26,24 @@ const logger = require('../../utils/logger');
  * Tant que 1 et 2 sont vraies mais pas 3, le montant figure « en attente » :
  * le vendeur voit ce qui arrive, sans pouvoir le demander.
  *
+ * ── ET CE QUI REPART ──
+ *
+ * La livraison n'est pas la fin de l'histoire : un retour peut s'ouvrir
+ * ensuite, et lui seul le peut — une demande de retour exige une commande
+ * livrée. Tout retour arrive donc APRÈS le crédit, et la question n'est pas
+ * s'il faut reprendre l'argent mais comment.
+ *
+ *  • pendant l'arbitrage, la somme contestée est GELÉE (`montantGele`) : elle
+ *    reste au vendeur, mais il ne peut pas la retirer. Sans ce gel, le débit
+ *    d'après arriverait sur un solde vide.
+ *  • quand l'administration accepte le retour, elle est REPRISE
+ *    (`debiterRemboursement`), du montant exact qui avait été crédité.
+ *
+ * Un solde peut devenir négatif — virement obtenu avant l'arbitrage, gel
+ * contourné par une commande remboursée hors de ce chemin. C'est voulu : la
+ * dette suit le vendeur et s'éteint sur ses ventes suivantes. L'effacer
+ * reviendrait à offrir le remboursement.
+ *
  * ── LES FRAIS DE LIVRAISON APPARTIENNENT AU VENDEUR ──
  *
  * C'est lui qui fixe son tarif (`fraisLivraison.model`) et lui qui paie le
@@ -113,6 +131,93 @@ class PortefeuilleService {
     }, transaction);
   }
 
+  /**
+   * Reprend au vendeur l'argent d'une commande remboursée. Idempotent.
+   *
+   * ── POURQUOI LE MONTANT EST RELU, ET NON RECALCULÉ ──
+   *
+   * La tentation est d'appeler `montantDu(commande)` comme au crédit. Ce
+   * serait faux : la commission vient de la configuration
+   * (`ConfigService.getCommissionPourcentage()`) et peut avoir changé entre la
+   * vente et le retour. On débiterait alors un montant différent de celui
+   * qu'on a crédité, et il resterait un résidu au vendeur — ou on lui
+   * reprendrait plus qu'il n'a reçu.
+   *
+   * La ligne `vente` dit ce qui a RÉELLEMENT été versé à cette commande. C'est
+   * elle qui fait foi, et elle seule.
+   *
+   * ── POURQUOI L'ABSENCE DE LIGNE `vente` N'EST PAS UNE ERREUR ──
+   *
+   * Une commande payée à la livraison n'a jamais rien crédité : le vendeur a
+   * encaissé l'argent en main propre, la plateforme ne lui doit rien et n'a
+   * rien à reprendre. Débiter dans ce cas lui prendrait l'argent d'autres
+   * ventes pour un remboursement qu'il a fait lui-même.
+   *
+   * Rend le mouvement créé, ou `null` s'il n'y a rien à reprendre ou si c'est
+   * déjà fait.
+   */
+  static async debiterRemboursement(commande, transaction) {
+    if (!commande?.id || !commande.vendeurId) return null;
+
+    const vente = await MouvementPortefeuille.findOne({
+      where: { commandeId: commande.id, type: 'vente' },
+      transaction,
+    });
+    if (!vente) return null;
+
+    const montant = argent(vente.montant);
+    if (montant <= 0) return null;
+
+    return PortefeuilleService._ecrire({
+      vendeurId: commande.vendeurId,
+      type: 'remboursement',
+      montant: -montant,
+      commandeId: commande.id,
+      libelle: `Retour accepté — commande ${commande.referenceCommande || commande.id}`,
+    }, transaction);
+  }
+
+  /**
+   * L'argent gelé : les ventes dont le retour est en cours d'arbitrage.
+   *
+   * ── CE QUE CE GEL EMPÊCHE ──
+   *
+   * Sans lui, `debiterRemboursement` arrive trop tard. Le circuit est le
+   * suivant : la commande est livrée, donc créditée ; l'acheteur ouvre un
+   * retour ; le vendeur demande son virement et la plateforme le paie ;
+   * l'administration accepte le retour. Le débit s'écrit alors sur un solde
+   * déjà vidé, et la plateforme court après son argent.
+   *
+   * Le gel ne porte QUE sur les commandes contestées, jamais sur le solde
+   * entier. Bloquer tout le portefeuille d'un vendeur parce qu'un client sur
+   * cent conteste une commande à 5 000 FCFA serait une sanction, pas une
+   * précaution — et le vendeur n'y pourrait rien, puisque l'arbitrage ne lui
+   * appartient pas.
+   *
+   * Les commandes déjà remboursées sont exclues : leur débit est écrit, la
+   * somme n'est plus dans le solde, la geler la compterait deux fois.
+   */
+  static async montantGele(vendeurId, transaction) {
+    const contestees = sequelize.literal(
+      '(SELECT "commande_id" FROM "demande_retour" '
+      + "WHERE \"statut\" = 'en_attente')",
+    );
+    const dejaReprises = sequelize.literal(
+      '(SELECT "commande_id" FROM "mouvement_portefeuille" '
+      + "WHERE \"type\" = 'remboursement' AND \"commande_id\" IS NOT NULL)",
+    );
+
+    const total = await MouvementPortefeuille.sum('montant', {
+      where: {
+        vendeurId,
+        type: 'vente',
+        commandeId: { [Op.and]: [{ [Op.in]: contestees }, { [Op.notIn]: dejaReprises }] },
+      },
+      transaction,
+    });
+    return argent(total || 0);
+  }
+
   /** Les trois conditions de l'en-tête, en une seule phrase de code. */
   static estDue(commande) {
     return !!commande
@@ -180,7 +285,7 @@ class PortefeuilleService {
   static async resume(vendeurId) {
     await PortefeuilleService.rattraper(vendeurId);
 
-    const [total, enAttente, verse, enCours] = await Promise.all([
+    const [total, enAttente, verse, enCours, gele] = await Promise.all([
       MouvementPortefeuille.sum('montant', { where: { vendeurId } }),
       // Encaissé mais pas encore livré : l'argent arrive, il n'est pas dû.
       Commande.sum('montantTotal', {
@@ -196,11 +301,22 @@ class PortefeuilleService {
         where: { vendeurId, statut: 'demande' },
         order: [['created_at', 'DESC']],
       }),
+      PortefeuilleService.montantGele(vendeurId),
     ]);
 
-    const disponible = argent(total || 0);
+    const solde = argent(total || 0);
+    // `disponible` est ce que le vendeur peut RÉELLEMENT demander : le solde
+    // moins ce qui est en arbitrage. Afficher le solde brut ici et refuser le
+    // virement ensuite serait la pire façon de l'apprendre — il verrait un
+    // montant, demanderait ce montant, et se le verrait refuser sans
+    // comprendre.
+    const disponible = argent(Math.max(0, solde - gele));
     return {
       disponible,
+      // Le solde entier, et la part gelée : de quoi expliquer l'écart à
+      // l'écran plutôt que de laisser le vendeur compter lui-même.
+      solde,
+      gele,
       enAttente: argent(enAttente || 0),
       // Les débits sont négatifs dans le grand livre ; ce qui a été versé est
       // leur valeur absolue.

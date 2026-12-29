@@ -30,6 +30,11 @@ const sequelize = require('../config/db');
  * PostgreSQL, qui refuse la seconde ligne. Le service n'a plus qu'à traduire
  * ce refus en « déjà crédité », et l'opération devient rejouable sans danger.
  *
+ * L'index porte sur `(commande_id, type)`, et c'est ce qui rend le
+ * remboursement sûr : la même commande peut porter UNE ligne `vente` et UNE
+ * ligne `remboursement`, jamais deux de la même sorte. Un administrateur qui
+ * accepte deux fois le même retour ne reprend donc pas l'argent deux fois.
+ *
  * Les lignes de versement portent `commandeId` à NULL et inversement :
  * PostgreSQL considère deux NULL comme distincts, donc le même index unique
  * sert les deux cas sans se gêner.
@@ -55,6 +60,7 @@ const MouvementPortefeuille = sequelize.define('MouvementPortefeuille', {
       'vente',                // une commande livrée et encaissée : crédit
       'versement',            // un virement demandé : débit, réservé aussitôt
       'annulation_versement', // un virement refusé : l'argent revient
+      'remboursement',        // un retour accepté : la vente est reprise, débit
       'ajustement',           // correction d'un administrateur, dans les deux sens
     ),
     allowNull: false,
